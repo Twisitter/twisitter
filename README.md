@@ -7,7 +7,9 @@ Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/
 or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/twisitter/). When a store doesn't
 offer it, or not its newest version yet, the
 [latest release](https://github.com/Twisitter/twisitter/releases/latest) has the same files the
-stores got, and [INSTALL.md](INSTALL.md) has the steps.
+stores got: [firefox.xpi](https://github.com/Twisitter/twisitter/releases/latest/download/firefox.xpi) and
+[chrome.zip](https://github.com/Twisitter/twisitter/releases/latest/download/chrome.zip), links that always download the latest
+release's files. [INSTALL.md](INSTALL.md) has the steps.
 
 X can file a reply under "Show probable spam", leave it out of a post's reply
 list altogether, or let the post's author hide it. The reply's writer is never
