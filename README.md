@@ -5,7 +5,7 @@ replies are shown to them as normal but hidden from everyone else.
 
 Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/twisitter/ppjakiaiidpddnadelgjdpmpjopggjbn)
 or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/twisitter/). When a store doesn't
-offer it, the
+offer it, or not its newest version yet, the
 [latest release](https://github.com/Twisitter/twisitter/releases/latest) has the same files the
 stores got: [firefox.xpi](https://github.com/Twisitter/twisitter/releases/latest/download/firefox.xpi) and
 [chrome.zip](https://github.com/Twisitter/twisitter/releases/latest/download/chrome.zip), links that always download the latest
@@ -224,9 +224,7 @@ yarn publish:all        # Chrome, then Firefox
 yarn publish:chrome     # one store
 yarn publish:firefox
 yarn publish:firefox:text   # Firefox's description only, no new version
-yarn publish:release    # the version's GitHub release (publish:all runs it last),
-                        #   a pre-release until every store serves the version:
-                        #   run it again then to make it the latest
+yarn publish:release    # the version's GitHub release (publish:all runs it last)
 yarn publish:log        # what went to which store, when, and what failed
 yarn refresh:chrome     # mint a new Chrome refresh token into .env
 ```
@@ -259,12 +257,10 @@ Each publish:
   downloaded from AMO. It tags the commit the stores got, only once that commit
   is on GitHub: it never pushes, so after a push, `yarn publish:release` makes
   it (`--dry-run` shows it without making it). It runs `gh`, signed in to an
-  account that can write to the repo. Chrome may still be reviewing the
-  version, or may refuse it, so the release is a pre-release until both stores
-  serve the version: GitHub's latest release, which the install links download,
-  is always one they both serve. `publish:all` ends by saying which store it
-  waits for; once both serve it, `yarn publish:release` makes it the latest
-  release.
+  account that can write to the repo. The release is the latest at once, while
+  Chrome may still be reviewing the version. If a store refuses it, pull it
+  back: `gh release edit v<version> --prerelease` (GitHub never makes a
+  pre-release the latest), or delete the release.
 
 Edge isn't scripted: upload `chrome.zip` in its dashboard.
 
