@@ -3,6 +3,12 @@
 A browser extension (Chrome, Edge, Firefox) that tells X users when their
 replies are shown to them as normal but hidden from everyone else.
 
+Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/twisitter/ppjakiaiidpddnadelgjdpmpjopggjbn)
+or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/twisitter/). When a store doesn't
+offer it, or not its newest version yet, the
+[latest release](https://github.com/Twisitter/twisitter/releases/latest) has the same files the
+stores got, and [INSTALL.md](INSTALL.md) has the steps.
+
 X can file a reply under "Show probable spam", leave it out of a post's reply
 list altogether, or let the post's author hide it. The reply's writer is never
 told. In the first two cases they still see the reply where they left it, and
@@ -216,6 +222,7 @@ yarn publish:all        # Chrome, then Firefox
 yarn publish:chrome     # one store
 yarn publish:firefox
 yarn publish:firefox:text   # Firefox's description only, no new version
+yarn publish:release    # the version's GitHub release (publish:all runs it last)
 yarn publish:log        # what went to which store, when, and what failed
 yarn refresh:chrome     # mint a new Chrome refresh token into .env
 ```
@@ -241,7 +248,14 @@ Each publish:
   (gitignored), so a rerun after a failure publishes only to the stores still
   missing it, and refuses other code under a version a store already has;
 - appends what it did to `.publish-log.jsonl` (gitignored), which
-  `yarn publish:log` prints.
+  `yarn publish:log` prints;
+- once every store has the version, makes its GitHub release, which
+  [INSTALL.md](INSTALL.md) points to: the `chrome.zip` Chrome took (kept in
+  `release-files/`, gitignored) and `firefox.xpi`, the package Mozilla signed,
+  downloaded from AMO. It tags the commit the stores got, only once that commit
+  is on GitHub: it never pushes, so after a push, `yarn publish:release` makes
+  it (`--dry-run` shows it without making it). It runs `gh`, signed in to an
+  account that can write to the repo.
 
 Edge isn't scripted: upload `chrome.zip` in its dashboard.
 

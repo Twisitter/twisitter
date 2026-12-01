@@ -5,6 +5,7 @@
       "showsReleaseNotes": false,
       "notesGlobal": "__CHANGELOG__",
       "versionLine": "either",
+      "githubRelease": "Twisitter/twisitter",
       "privacyFile": "STORE_PRIVACY.txt",
       "clearEnv": ["DIST_DIR"],
       "notBuildInputs": [

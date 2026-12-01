@@ -17,6 +17,7 @@ web-ext-artifacts/
 # which store has which version, and the log of every publish (scripts/publishing/common.mjs)
 .publish-status.json
 .publish-log.jsonl
+release-files/
 # raw X answers before scrubbing; only scrubbed copies go in tests/fixtures
 recordings/
 .DS_Store
