@@ -254,10 +254,13 @@ Each publish:
 - once every store has the version, makes its GitHub release, which
   [INSTALL.md](INSTALL.md) points to: the `chrome.zip` Chrome took (kept in
   `release-files/`, gitignored) and `firefox.xpi`, the package Mozilla signed,
-  downloaded from AMO. It tags the commit the stores got, only once that commit
-  is on GitHub: it never pushes, so after a push, `yarn publish:release` makes
-  it (`--dry-run` shows it without making it). It runs `gh`, signed in to an
-  account that can write to the repo. The release is the latest at once, while
+  downloaded from AMO. It tags the commit the stores got on GitHub's main,
+  pushing it there first when it isn't there yet: that commit alone, never
+  forced, and only when your main has it and the push is a fast-forward of
+  GitHub's main. Otherwise it says why it didn't push, and after your push,
+  `yarn publish:release` makes the release (`--dry-run` shows it without
+  making it). It runs `gh`, signed in to an account that can write to the
+  repo, and `git push` to origin. The release is the latest at once, while
   Chrome may still be reviewing the version. If a store refuses it, pull it
   back: `gh release edit v<version> --prerelease` (GitHub never makes a
   pre-release the latest), or delete the release.
