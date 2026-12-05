@@ -40,8 +40,17 @@ function scrubX(json, named) {
         'tweetInterstitial', 'limitedActionResults', 'errors', 'message', 'code', 'viewer',
         'clientEventInfo', 'details', 'conversationDetails', 'conversationSection', 'has_graduated_access',
         'favorite_count', 'retweet_count',
+        // the personal archive's: edits, quoted posts, counts, the reader's
+        // relation to an author, a private account, a withheld post
+        'edit_control', 'edit_control_initial', 'edit_tweet_ids', 'quoted_status_result', 'quoted_status_id_str',
+        'quote_count', 'bookmark_count', 'views', 'count', 'state', 'relationship_perspectives', 'following',
+        'followed_by', 'muting', 'blocking', 'blocked_by', 'privacy', 'protected', 'withheld_in_countries',
+        'withheld_scope',
     ])
-    const ID_KEYS = new Set(['rest_id', 'id_str', 'user_id_str', 'in_reply_to_status_id_str', 'in_reply_to_user_id_str', 'conversation_id_str'])
+    const ID_KEYS = new Set([
+        'rest_id', 'id_str', 'user_id_str', 'in_reply_to_status_id_str', 'in_reply_to_user_id_str', 'conversation_id_str',
+        'edit_tweet_ids', 'quoted_status_id_str',
+    ])
     const walk = (v, key, parentKey) => {
         if (Array.isArray(v)) return v.map(x => walk(x, key, parentKey))
         if (v && typeof v === 'object') {
