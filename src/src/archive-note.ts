@@ -129,7 +129,6 @@ const PILL: Partial<Record<Finding, { text: string; red?: boolean }>> = {
 // The one line for a finding that shows no words
 const LINE: Partial<Record<Finding, string>> = {
     gone: "isn't on X for you now.",
-    suspended: 'is from an account X suspended.',
     muted: 'is from an account you mute.',
     blocked: 'is from an account you block.',
     blocked_by: 'is from an account that blocks you.',

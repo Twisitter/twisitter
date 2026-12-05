@@ -41,8 +41,7 @@ export type Finding =
     | 'blocked_by'
     // X marks it withheld in some countries: no words (heldBack)
     | 'withheld'
-    // its author's account is suspended: the saved copy, or one line for a
-    // private account's post
+    // its author's account is suspended: the saved copy
     | 'suspended'
     // on the post's hidden-replies list
     | 'hidden'
@@ -255,11 +254,11 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
                 continue
             }
             if ('gone' in opened) {
-                // X suspended its account: the saved copy, though X's notice
-                // can't rule out that its author deleted or edited it first
-                // (the user's call, the plan's D2). A private account's words
-                // were for its followers: one line.
-                if (opened.suspended) finish(c, 'suspended', c.authorPrivate ? {} : { post: c, fromCopy: true })
+                // X suspended its account: the saved copy, a private
+                // account's too, though X's notice can't rule out that its
+                // author deleted or edited it first (the user's calls, the
+                // plan's D2)
+                if (opened.suspended) finish(c, 'suspended', { post: c, fromCopy: true })
                 else {
                     if (opened.deleted || opened.empty) drop.push(c.id)
                     finish(c, 'gone')

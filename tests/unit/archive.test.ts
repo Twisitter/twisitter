@@ -372,7 +372,7 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.drop).toEqual([IDS.deletedReply])
     })
 
-    it("shows the saved copy of a post from an account X suspended, and a private account's as one line", async () => {
+    it("shows the saved copy of a post from an account X suspended, a private account's too", async () => {
         const suspended = { __typename: 'TweetUnavailable', reason: 'Suspended' }
         const tombstone = { __typename: 'TweetTombstone', tombstone: { text: { text: 'This Post is from a suspended account. Learn more' } } }
         const viewer = fakeRead({
@@ -388,8 +388,7 @@ describe('"Check them" (runArchiveCheck)', () => {
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [read, quoted, followersOnly] })
         expect(run.results[0]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE, text: 'the words when read' } })
         expect(run.results[1]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE2 } })
-        expect(run.results[2]).toMatchObject({ finding: 'suspended' })
-        expect(run.results[2].post).toBeUndefined()
+        expect(run.results[2]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: R2 } })
         // copies stay: X didn't say deleted
         expect(run.drop).toEqual([])
     })

@@ -107,8 +107,7 @@ it's on:
   above) and shows what X says about each: hidden by the post's author,
   behind "Show probable spam", no longer in the list, or not on X for you at
   all. A post still on X shows as X serves it in that check. A post from an
-  account X suspended shows your saved copy, unless the account was private
-  when you read it. Nothing a check finds is stored.
+  account X suspended shows your saved copy. Nothing a check finds is stored.
 - **How long:** a copy goes once you haven't seen it for the days you choose,
   7, 30 or 90 (30 at first). Past 250 MB, the copies you saw longest ago go
   first. When "Check them" finds a post deleted, or nothing where it was, its
