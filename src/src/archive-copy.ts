@@ -49,10 +49,6 @@ export interface PostRecord {
     authorId: string
     screenName: string
     name: string
-    // X marked the account private when it was read
-    authorPrivate?: boolean
-    // the reading account follows the author
-    following?: boolean
     text: string
     media?: Media
     counts: Counts
@@ -137,8 +133,6 @@ export function readPost(result: any): PostRecord | null {
     const quotedPost = quoted ? readTweetResult(quoted) : null
     const quotedId = [legacy.quoted_status_id_str, quotedPost?.kind === 'tweet' ? quotedPost.id : undefined].find(isTweetId)
     const quotedScreenName = quotedPost?.kind === 'tweet' && quotedPost.screenName && /^[A-Za-z0-9_]{1,15}$/.test(quotedPost.screenName) ? quotedPost.screenName : undefined
-    const relation: ReaderRelation = relationOf(user) || {}
-    const isPrivate = [user.privacy?.protected, user.legacy?.protected].find(v => typeof v === 'boolean')
     const name = String(user.core?.name || user.legacy?.name || '').slice(0, MAX_NAME)
     const views = Number(r.views?.count)
     const counts: Counts = {}
@@ -164,8 +158,6 @@ export function readPost(result: any): PostRecord | null {
         authorId: t.authorId!,
         screenName: t.screenName,
         name,
-        ...(isPrivate !== undefined ? { authorPrivate: isPrivate } : {}),
-        ...(relation.following !== undefined ? { following: relation.following } : {}),
         text: textOf(r, legacy),
         ...(media ? { media } : {}),
         counts,
@@ -324,7 +316,6 @@ export function cleanCopy(raw: any, now: number): PageCopy | null {
         if (!m || typeof m !== 'object' || ![m.photos, m.videos, m.gifs].every(v => whole(v) !== undefined && v < 100) || typeof m.poll !== 'boolean') return null
         media = { photos: m.photos, videos: m.videos, gifs: m.gifs, poll: m.poll }
     }
-    for (const k of ['authorPrivate', 'following'] as const) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return null
     return {
         id: raw.id,
         conversationId: raw.conversationId,
@@ -335,8 +326,6 @@ export function cleanCopy(raw: any, now: number): PageCopy | null {
         authorId: raw.authorId,
         screenName: raw.screenName,
         name: raw.name.slice(0, MAX_NAME),
-        ...(raw.authorPrivate !== undefined ? { authorPrivate: raw.authorPrivate } : {}),
-        ...(raw.following !== undefined ? { following: raw.following } : {}),
         text: raw.text.slice(0, MAX_TEXT),
         ...(media ? { media } : {}),
         counts,

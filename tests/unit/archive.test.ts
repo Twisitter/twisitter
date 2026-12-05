@@ -141,9 +141,11 @@ describe('what a copy keeps of a post (readPost)', () => {
         expect(record(xTweet(LATE, { text: 'hi @one there', legacy: { display_text_range: [3, 13] } })).text).toBe('hi @one there')
     })
 
-    it("notes a private account, a follow, and a poll; refuses a record without what a copy needs", () => {
+    it("notes a poll, but not whether the account is private or followed; refuses a record without what a copy needs", () => {
         const p = record(xTweet(LATE, { rel: { following: true }, userExtra: { privacy: { protected: true } }, extra: { card: { legacy: { name: 'poll2choice_text_only' } } } }))
-        expect(p).toMatchObject({ authorPrivate: true, following: true, media: { photos: 0, videos: 0, gifs: 0, poll: true } })
+        expect(p).toMatchObject({ media: { photos: 0, videos: 0, gifs: 0, poll: true } })
+        expect(p).not.toHaveProperty('authorPrivate')
+        expect(p).not.toHaveProperty('following')
         expect(readPost(xTweet(LATE, { handle: 'not a handle!' }))).toBeNull()
         expect(readPost(xTweet(LATE, { legacy: { created_at: 'never' } }))).toBeNull()
         expect(readPost({ __typename: 'TweetTombstone', tombstone: { text: { text: 'This Post was deleted' } } })).toBeNull()
@@ -173,11 +175,10 @@ describe('what the background takes from a page', () => {
     const good = (o: Partial<PageCopy> = {}): any => ({ ...record(xTweet(LATE, { replyTo: F, conv: F })), role: 'reply', seen: NOW - MINUTE, ...o })
 
     it('keeps a well-formed copy, cutting long words to size and dropping fields it doesn’t know', () => {
-        const c = cleanCopy({ ...good({ text: 'x'.repeat(MAX_TEXT + 5), name: 'n'.repeat(MAX_NAME + 5) }), extra: 'dropped', avatar: 'https://pbs.twimg.com/a.jpg' }, NOW)!
+        const c = cleanCopy({ ...good({ text: 'x'.repeat(MAX_TEXT + 5), name: 'n'.repeat(MAX_NAME + 5) }), extra: 'dropped', avatar: 'https://pbs.twimg.com/a.jpg', authorPrivate: true, following: true }, NOW)!
         expect(c.text.length).toBe(MAX_TEXT)
         expect(c.name.length).toBe(MAX_NAME)
-        expect(c).not.toHaveProperty('extra')
-        expect(c).not.toHaveProperty('avatar')
+        for (const k of ['extra', 'avatar', 'authorPrivate', 'following']) expect(c).not.toHaveProperty(k)
         // a time a little ahead is taken as now
         expect(cleanCopy(good({ seen: NOW + MINUTE }), NOW)!.seen).toBe(NOW)
     })
@@ -196,7 +197,6 @@ describe('what the background takes from a page', () => {
             { counts: { likes: 1.5 } },
             { media: { photos: 100, videos: 0, gifs: 0, poll: false } },
             { media: { photos: 1, videos: 0, gifs: 0 } },
-            { following: 'yes' },
             { text: 5 },
         ])
             expect(cleanCopy(good(bad as any), NOW), JSON.stringify(bad)).toBeNull()
@@ -384,7 +384,6 @@ describe('"Check them" (runArchiveCheck)', () => {
         const read = copyOf({ ...record(xTweet(LATE, { replyTo: F, conv: F })), text: 'the words when read' }, 'reply', F)
         const quoted = copyOf(record(xTweet(LATE2, { conv: F })), 'quoted', F)
         const followersOnly = copyOf(record(xTweet(R2, { replyTo: F, conv: F, userExtra: { privacy: { protected: true } } })), 'reply', F)
-        expect(followersOnly.authorPrivate).toBe(true)
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [read, quoted, followersOnly] })
         expect(run.results[0]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE, text: 'the words when read' } })
         expect(run.results[1]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE2 } })

@@ -171,8 +171,6 @@ const postFields = (p: PostRecord): PostRecord => ({
     authorId: p.authorId,
     screenName: p.screenName,
     name: p.name,
-    ...(p.authorPrivate !== undefined ? { authorPrivate: p.authorPrivate } : {}),
-    ...(p.following !== undefined ? { following: p.following } : {}),
     text: p.text,
     ...(p.media ? { media: p.media } : {}),
     counts: p.counts,

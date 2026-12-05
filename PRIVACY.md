@@ -89,15 +89,14 @@ it's on:
   yours or while your second account signs in, and nothing from the home
   timeline, profiles, search, lists, notifications or messages.
 - **What a copy holds:** the post's words; who posted it (the account's id,
-  handle and display name), and whether that account was private and whether
-  you followed it when you read it; the post's id and the ids of its
-  conversation, of the post it answers, of its other versions if it was
-  edited, and of the post it quotes, with that post's author's handle; its
-  counts (replies, reposts, quotes, likes, bookmarks and views) and when it
-  was posted; how many photos, videos and GIFs it had and whether it had a
-  poll, but never the pictures or videos themselves, their addresses, or
-  anyone's profile picture; and when you first and last saw it, your account's
-  id, and the post pages you read it on (up to 20).
+  handle and display name); the post's id and the ids of its conversation, of
+  the post it answers, of its other versions if it was edited, and of the post
+  it quotes, with that post's author's handle; its counts (replies, reposts,
+  quotes, likes, bookmarks and views) and when it was posted; how many photos,
+  videos and GIFs it had and whether it had a poll, but never the pictures or
+  videos themselves, their addresses, or anyone's profile picture; and when you
+  first and last saw it, your account's id, and the post pages you read it on
+  (up to 20).
 - **Where:** in the extension's own database in this browser (IndexedDB), not
   in x.com's storage. Copies never leave your browser. A problem report says
   only whether "Posts you read" is on.
