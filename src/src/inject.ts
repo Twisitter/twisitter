@@ -5,7 +5,10 @@
 //     requests: their queryIds and feature flags, which X changes with each
 //     new web client, and the web app's token;
 //   - UserRepliesTimeline answers: a Replies tab the user opened, theirs or
-//     another account's, and whether it was the tab's first page.
+//     another account's, and whether it was the tab's first page;
+//   - TweetDetail answers: a post's page and its replies, with the request's
+//     post, cursor and order, for the personal archive. The content script
+//     drops them while the archive is off.
 // It sends what it finds to the content script with window.postMessage. It
 // makes no requests and changes nothing on the page.
 
@@ -64,6 +67,25 @@ function onCreateTweet(requestBody: any, responseJson: any) {
     if (tweet) send({ type: 'created-reply', ...tweet })
 }
 
+// The longest answer passed on: a post page's answers run to a few hundred KB
+const MAX_ANSWER_CHARS = 5000000
+
+// A post's page or more of its replies, as the page loaded it, for the
+// personal archive (archive-page.ts): the post it's for, the cursor and the
+// order it asked for, and X's answer as it came
+function onTweetDetail(params: URLSearchParams, responseText: string) {
+    const v = parseJson(params.get('variables'))
+    const focalTweetId = v?.focalTweetId
+    if (typeof focalTweetId !== 'string' || !/^\d{1,25}$/.test(focalTweetId) || !responseText || responseText.length > MAX_ANSWER_CHARS) return
+    send({
+        type: 'tweet-detail',
+        focalTweetId,
+        ...(typeof v.cursor === 'string' ? { cursor: v.cursor.slice(0, 2000) } : {}),
+        ...(typeof v.rankingMode === 'string' ? { rankingMode: v.rankingMode.slice(0, 40) } : {}),
+        text: responseText,
+    })
+}
+
 // Any profile's Replies tab: the user's own adds replies to watch, another's
 // is what an account check covers (account-check.ts)
 function onRepliesTab(params: URLSearchParams, responseJson: any) {
@@ -76,7 +98,11 @@ function onAnswer(url: string, method: string, requestBody: any, responseText: s
     if (!op) return
     if (op.name === 'CreateTweet' && method === 'POST') onCreateTweet(parseJson(requestBody), parseJson(responseText))
     else if (op.name === 'UserRepliesTimeline') onRepliesTab(op.params, parseJson(responseText))
+    else if (op.name === 'TweetDetail') onTweetDetail(op.params, responseText)
 }
+
+// The answers the page hook reads
+const ANSWERS_READ = ['CreateTweet', 'UserRepliesTimeline', 'TweetDetail']
 
 declare global {
     interface Window {
@@ -119,7 +145,7 @@ function installHooks() {
             const op = info && graphqlOp(info.url)
             if (op) {
                 learnOp(op)
-                if (op.name === 'CreateTweet' || op.name === 'UserRepliesTimeline')
+                if (ANSWERS_READ.includes(op.name))
                     this.addEventListener('load', () => {
                         try {
                             if (this.status === 200) onAnswer(info.url, info.method, body, String(this.responseText || ''))
@@ -149,7 +175,7 @@ function installHooks() {
             }
         }
         const res = await origFetch.apply(this, args as any)
-        if (op && (op.name === 'CreateTweet' || op.name === 'UserRepliesTimeline') && res.ok) {
+        if (op && ANSWERS_READ.includes(op.name) && res.ok) {
             res.clone()
                 .text()
                 .then(text => onAnswer(url, method, init?.body, text))

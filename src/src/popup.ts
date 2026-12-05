@@ -43,6 +43,8 @@ type State = {
     reads: { user: number; second: number }
     tracked: Tracked[]
     account: AccountView | null
+    // the personal archive (archive-background.ts)
+    archive: { on: boolean; days: number; usage: { copies: number; bytes: number } | null } | null
 }
 
 const ask = (action: string, extra: Record<string, unknown> = {}): Promise<any> =>
@@ -129,9 +131,22 @@ const targetReady = (async () => {
     }
 })()
 
+// Whether this popup is over a private window, where the archive keeps nothing
+let privateWindow = false
+const windowReady = (async () => {
+    try {
+        const here = asPage ? await api.tabs.getCurrent() : (await api.tabs.query({ active: true, currentWindow: true }))[0]
+        privateWindow = !!here?.incognito || !!(api.extension as any)?.inIncognitoContext
+    } catch {
+        /* no tab to look at */
+    }
+})()
+
 // "I've signed in" found no X session yet: the sign-in notice asks before
 // loading the page anyway
 let confirmLoad = false
+// "Clear saved copies" asks first
+let confirmClear = false
 
 let busy = ''
 let message: { text: string; bad?: boolean } | null = null
@@ -504,6 +519,91 @@ function repliesSection(s: State) {
     )
 }
 
+// "12,345 copies, about 9 MB"
+const usageLine = (u: { copies: number; bytes: number } | null) => {
+    if (!u) return 'Its storage can’t be read right now.'
+    if (!u.copies) return 'No copies kept yet.'
+    const size = u.bytes < 1048576 ? `${Math.max(1, Math.round(u.bytes / 1024))} KB` : `${(u.bytes / 1048576).toFixed(u.bytes < 10 * 1048576 ? 1 : 0)} MB`
+    return `${u.copies.toLocaleString('en-US')} cop${u.copies === 1 ? 'y' : 'ies'}, about ${size}`
+}
+const ARCHIVE_TEXT =
+    'Back on a post’s page, a note under the post counts the posts you read there that aren’t showing now. ' +
+    'Its Check them button opens the post’s reply lists and those posts’ own pages on X as you, and shows what X says about each: ' +
+    'hidden by the post’s author, behind “Show probable spam”, no longer in the list, or not on X for you at all. ' +
+    'A copy holds a post’s words, who posted it, its counts and when, never pictures or videos. ' +
+    'Copies stay in this browser and never leave it, and each goes after the days you pick. ' +
+    'Clearing the browser’s history doesn’t remove them; Clear saved copies does. A nearly full disk may make the browser remove them.'
+
+// The personal archive: off until the user turns it on
+function archiveSection(s: State) {
+    const a = s.archive
+    if (!a) return null
+    const toggle = el('input', {
+        type: 'checkbox',
+        id: 'archive-on',
+        checked: a.on ? 'checked' : undefined,
+        disabled: busy ? 'disabled' : undefined,
+        onchange: (e: Event) => act('archive', () => ask('archive-set', { on: (e.target as HTMLInputElement).checked })),
+    })
+    const days = el(
+        'select',
+        {
+            id: 'archive-days',
+            'aria-label': 'How long to keep each copy',
+            disabled: busy ? 'disabled' : undefined,
+            onchange: (e: Event) => act('archive', () => ask('archive-set', { days: Number((e.target as HTMLSelectElement).value) })),
+        },
+        ...[7, 30, 90].map(d => el('option', { value: String(d), selected: a.days === d ? 'selected' : undefined, text: `${d} days` })),
+    )
+    const clear = confirmClear
+        ? el(
+              'div',
+              { class: 'notice small' },
+              el('div', { text: 'This deletes every saved copy, and it can’t be undone.' }),
+              el(
+                  'div',
+                  { class: 'actions' },
+                  el('button', {
+                      class: 'primary',
+                      text: 'Clear',
+                      onclick: () =>
+                          act('archive-clear', async () => {
+                              confirmClear = false
+                              return ask('archive-clear')
+                          }),
+                  }),
+                  el('button', {
+                      text: 'Cancel',
+                      onclick: () => {
+                          confirmClear = false
+                          redraw()
+                      },
+                  }),
+              ),
+          )
+        : a.usage?.copies
+          ? el('button', {
+                class: 'link',
+                text: 'Clear saved copies',
+                onclick: () => {
+                    confirmClear = true
+                    redraw()
+                },
+            })
+          : null
+    return el(
+        'section',
+        { id: 'archive' },
+        el('div', {}, el('strong', { text: 'Posts you read' })),
+        el('label', { class: 'check' }, toggle, el('span', { text: 'Keep a private copy of posts you read on a post’s page (only in this browser)' })),
+        a.on && el('div', { class: 'small', style: 'margin-top:6px' }, 'Keep each copy for ', days),
+        el('div', { class: 'small muted', style: 'margin-top:6px', text: usageLine(a.usage) }),
+        el('p', { class: 'small muted', text: ARCHIVE_TEXT }),
+        privateWindow && el('div', { class: 'notice small', text: 'This is a private window: Twisitter keeps no copies of what you read here.' }),
+        clear,
+    )
+}
+
 // The page the extension opens when it's installed: what it does, and the
 // three steps, each ticked off as it's done
 function welcomeSection(s: State) {
@@ -591,6 +691,7 @@ async function reportProblem() {
 
 async function render() {
     await targetReady
+    await windowReady
     const s: State = await ask('get-state', target ? { tabId: target.tabId } : {})
     const root = document.getElementById('root')!
     const parts: Array<[string, HTMLElement | null | false | undefined]> = [
@@ -601,6 +702,7 @@ async function render() {
         ['others', s && othersSection(s)],
         ['check', s && checkSection(s)],
         ['replies', s && repliesSection(s)],
+        ['archive', s && archiveSection(s)],
         ['dev', s?.dev && devSection()],
         // twisitter.com's form, filled in with the version, status and log (report.ts)
         ['footer', el('footer', {}, el('button', { class: 'link', text: 'Report a problem', onclick: () => void reportProblem() }))],
@@ -636,14 +738,17 @@ async function render() {
 }
 
 if (asPage) document.body.classList.add('tab')
-redraw()
+// opened from a note's "Twisitter note": the archive's settings in view
+redraw().then(() => {
+    if (location.hash === '#archive') document.getElementById('archive')?.scrollIntoView()
+})
 ask('mark-seen')
 // a sign-in or a check finishing elsewhere shows up here
 const timer = setInterval(() => (document.hidden ? null : busy ? null : redraw()), 4000)
 window.addEventListener('unload', () => clearInterval(timer))
-// the account, step 1's tab, the second account, a sign-in's end and an
-// account check's progress show at once
-const SHOWN_AT_ONCE: string[] = [KEYS.me, KEYS.setupTab, KEYS.second, KEYS.connectPending, KEYS.connectResult, KEYS.accountRun, KEYS.seenTabs]
+// the account, step 1's tab, the second account, a sign-in's end, an
+// account check's progress and the archive's switch show at once
+const SHOWN_AT_ONCE: string[] = [KEYS.me, KEYS.setupTab, KEYS.second, KEYS.connectPending, KEYS.connectResult, KEYS.accountRun, KEYS.seenTabs, KEYS.archive]
 api.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && SHOWN_AT_ONCE.some(k => k in changes)) redraw()
 })

@@ -87,6 +87,49 @@ stopped by the read limit goes on where it stopped. Results are kept 30 days, as
 ids, states and times, and a reply X hides gets the same note on x.com's pages
 as the user's own.
 
+## Posts you read
+
+Off until the user turns it on in the popup. On, a post's page
+(`x.com/<name>/status/<id>`) keeps a private copy of each post it shows the
+user: the post, the posts above it, the replies under it and the posts quoted
+in them, each once its article shows the post on screen. The page hook passes
+X's own `TweetDetail` answers on, so keeping copies costs no read. Copies live
+in the background's own IndexedDB (`src/src/archive-store.ts`), never in
+x.com's storage, and never leave the browser. A copy holds the text, the
+author's id, handle and name, the post's ids, counts and time, and media as
+counts, never the media. Never kept: the user's own posts (Twisitter already
+watches those), private windows and Firefox containers, pages signed in to
+another account, and anything while a second account signs in.
+
+Back on a post's page, a note under the post counts the posts the user read
+there that the page doesn't show now: direct replies it hasn't loaded, and the
+post, the posts above it and their quotes where X shows a notice or nothing.
+The page reports what it shows, which a page script could fake, so the count
+only decides whether the note appears; it never puts text on screen. In long
+threads it often counts replies the page simply hasn't loaded yet.
+
+"Check them", a person's click in the note, reads as the user
+(`src/src/archive-check.ts`): at most 10 posts and 20 reads a click, one check
+at a time with the account check (`src/src/busy.ts`), under the same read cap,
+and none with fewer than 20 reads left under it.
+
+1. The post's reply list, read as the reply check reads it, "Show probable
+   spam" included, finds the replies still listed or folded away.
+2. Each post left is opened directly, by its newest version if it was edited.
+   Deleted, empty or unavailable: "isn't on X for you now", and the copy goes
+   when X says deleted or shows nothing. A mute or block says so, without the
+   text, as does X's mark for a post withheld in some countries.
+3. Live direct replies still missing are looked for on the post's
+   hidden-replies page, and on the conversation's first post's, two pages
+   each: "Hidden by the post's author". Otherwise "Not in the list now", or
+   "Not in the first pages X lists" when the list was cut short.
+
+A post still on X shows as X serves it in that check, never from the copy, and
+nothing a check finds is stored. A suspended account's post shows as gone for
+now: its copy could show once X's answer for it is recorded
+(`SHOW_SUSPENDED_COPIES`). A copy goes once unseen for 7, 30 or 90 days (the
+user's choice), past 250 MB oldest first, or at "Clear saved copies".
+
 ## Reporting a problem
 
 "Report a problem", at the foot of the popup, opens the form at
@@ -143,8 +186,8 @@ them. Firefox 115 to 139 have no such setting, so the details go.
   which X may have ended.
 - **Only ordinary reads.** The second account opens posts and their replies
   (including "Show probable spam"), a post's hidden-replies page and replies
-  opened directly: what anyone browsing X opens. An account check opens the
-  same pages, as the user. No searches. Who is signed in comes from x.com's own
+  opened directly: what anyone browsing X opens. An account check and "Check
+  them" open the same pages, as the user. No searches. Who is signed in comes from x.com's own
   pages, not from extra requests.
 - **Pace.** A reply is checked about two minutes after it's seen, then at an
   hour, six hours, a day, three days, a week, two weeks and a month. A check
@@ -155,7 +198,8 @@ them. Firefox 115 to 139 have no such setting, so the details go.
   minutes per account (X allows 300 `TweetDetail` reads per 15 minutes). The
   Replies tab adds replies from the last 30 days; older ones come in by link.
   An account check stops before it would pass 60 reads per 15 minutes as the
-  user, or 30 as the second account, which leaves the rounds the rest.
+  user, or 30 as the second account, which leaves the rounds the rest. So does
+  "Check them", which also won't start with fewer than 20 left.
 - **Learning X's client.** X changes GraphQL queryIds and feature flags with
   each web client. The page hook sends the ones the page uses; the defaults in
   `src/src/x-api.ts` are from 2026-11-14.

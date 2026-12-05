@@ -10,6 +10,7 @@
 // and nothing a post says.
 import api from './api'
 import { getResults, type AccountRun } from './account-check'
+import { archiveSettings } from './archive-background'
 import { ago } from './describe'
 import { getLogLines } from './diaglog'
 import { accountTrouble, TICK_ALARM, type AccountStatus } from './monitor'
@@ -72,9 +73,10 @@ const tally = (states: string[]) => {
 }
 
 // The status summary: the accounts (never by name), what's watched and how
-// it last looked, the rounds, the reads, and the last account check.
+// it last looked, the rounds, the reads, the last account check, and whether
+// the personal archive is on.
 export async function statusSummary(now = Date.now()): Promise<string> {
-    const [me, second, pending, userStatus, secondStatus, tracked, lastTick, alarm, readsUser, readsSecond, run, results] = await Promise.all([
+    const [me, second, pending, userStatus, secondStatus, tracked, lastTick, alarm, readsUser, readsSecond, run, results, archive] = await Promise.all([
         getLocal<Me | null>(KEYS.me, null),
         getSecondAccount(),
         pendingSignIn(),
@@ -87,6 +89,7 @@ export async function statusSummary(now = Date.now()): Promise<string> {
         readsInWindow('second'),
         getLocal<AccountRun | null>(KEYS.accountRun, null),
         getResults(),
+        archiveSettings(),
     ])
     const replies = Object.values(tracked)
     const due = replies.map(t => t.nextCheckAt).filter(t => t < Number.MAX_SAFE_INTEGER)
@@ -111,6 +114,8 @@ export async function statusSummary(now = Date.now()): Promise<string> {
         run
             ? `Account check: last ${ago(run.updatedAt, now)} as ${run.reader === 'user' ? 'you' : 'the second account'}, ${run.done} of ${run.total} checked, ${run.state}${run.stop ? `: ${run.stop}` : ''} · ${Object.keys(results).length} results kept`
             : 'Account check: none yet',
+        // only whether it's on: nothing about what it kept
+        `Posts you read: ${archive.on ? 'on' : 'off'}`,
         ...(bytes ? [`Storage: ${(bytes / 1048576).toFixed(1)} MB used`] : []),
     ].join('\n')
 }

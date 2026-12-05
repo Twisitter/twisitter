@@ -95,6 +95,13 @@ export const KEYS = {
     accountRun: 'account_run',
     otherResults: 'other_results',
     accountPrunedAt: 'account_pruned_at',
+    // the personal archive (archive-background.ts): its settings, the bytes
+    // kept today, when it was last pruned, and whether a full disk already
+    // made it drop its oldest copies once
+    archive: 'archive',
+    archiveDay: 'archive_day',
+    archivePrunedAt: 'archive_pruned_at',
+    archiveRoom: 'archive_room_made',
 } as const
 
 export const MINUTE = 60 * 1000

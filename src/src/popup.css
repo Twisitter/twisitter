@@ -265,3 +265,23 @@ pre.dev {
     content: ' \2713';
     color: var(--good);
 }
+/* the personal archive's switch: a box and its words on one line */
+label.check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 6px;
+    cursor: pointer;
+}
+label.check input {
+    margin: 2px 0 0;
+    flex: none;
+}
+select {
+    font: inherit;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    padding: 2px 4px;
+}

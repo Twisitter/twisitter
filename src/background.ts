@@ -4,6 +4,17 @@
 
 import api from './src/api'
 import { accountState, forgetAllTabs, forgetTab, noteRepliesTab, openRepliesTab, otherNotes, pruneAccountChecks, startAccountCheck } from './src/account-check'
+import {
+    ARCHIVE_ALARM,
+    archivePageMessage,
+    archiveView,
+    clearArchiveNow,
+    ensureArchiveAlarm,
+    forgetArchiveTab,
+    noteTabUrl,
+    pruneArchiveNow,
+    setArchive,
+} from './src/archive-background'
 import { HIDDEN_STATES, isFinding } from './src/check'
 import {
     applySecondAccount,
@@ -28,24 +39,14 @@ import { BEARER_KEY, installFirefoxHeaderListener, OPS_KEY, readsInWindow } from
 import { addToOpenXTabs, onSetupTabUrl, openX, setupSessionSet, setupSignedIn, setupState, setupTabClosed, signInOnX, type Asker } from './src/setup'
 import { getLocal, getTracked, KEYS, setLocal, trackReplies, type Me } from './src/store'
 import { runProbe } from './src/probe'
+import { inMainCookieStore, isOwnPage, isXTab } from './src/senders'
 import { isOpName, isQueryId, isTweetId } from './src/x-api'
 
 installFirefoxHeaderListener()
 
-const isXTab = (sender: chrome.runtime.MessageSender) =>
-    !!sender.tab && /^https:\/\/x\.com\//.test(String(sender.url || sender.tab.url || ''))
-const isOwnPage = (sender: chrome.runtime.MessageSender) => String(sender.url || '').startsWith(api.runtime.getURL(''))
 // the extension page in a tab that asked (the toolbar popup has no tab)
 const askerOf = (sender: chrome.runtime.MessageSender): Asker | undefined =>
     sender.tab?.id != null ? { tabId: sender.tab.id, windowId: sender.tab.windowId } : undefined
-
-// The extension reads as the user with the browser's main cookies. A private
-// window or a Firefox container keeps cookies of its own, so who its pages are
-// signed in as says nothing about whose session those reads carry.
-const inMainCookieStore = (tab: chrome.tabs.Tab | undefined): boolean => {
-    const store = (tab as { cookieStoreId?: string } | undefined)?.cookieStoreId
-    return !!tab && !tab.incognito && (store === undefined || store === 'firefox-default' || store === '0')
-}
 
 const isFlags = (o: unknown): o is Record<string, boolean> =>
     !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length < 200 && Object.values(o).every(v => typeof v === 'boolean')
@@ -164,6 +165,8 @@ async function getState(tabId?: number) {
         reads: { user: await readsInWindow('user'), second: await readsInWindow('second') },
         tracked,
         account: tabId !== undefined ? await accountState(tabId) : null,
+        // the personal archive: on or off, its days, and what it holds
+        archive: await archiveView(),
     }
 }
 
@@ -205,6 +208,9 @@ api.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 if (__DEV__) return reply(devAction(msg.cmd, msg.args))
                 return
         }
+        // the personal archive's own (archive-background.ts)
+        const archived = archivePageMessage(msg, sender)
+        if (archived) return reply(archived)
         return
     }
     if (!isOwnPage(sender)) return
@@ -248,6 +254,10 @@ api.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             // twisitter.com's report form, with the details in the link's
             // #fragment unless the popup says the browser's setting keeps them
             return reply(openReport(msg.details !== false))
+        case 'archive-set':
+            return reply(setArchive({ on: msg.on, days: msg.days }))
+        case 'archive-clear':
+            return reply(clearArchiveNow())
         case 'dev':
             if (__DEV__) return reply(devAction(msg.cmd, msg.args))
             return
@@ -312,6 +322,8 @@ api.alarms.onAlarm.addListener(alarm => {
         pruneAccountChecks().catch(() => {})
     } else if (alarm.name === CONNECT_ALARM) {
         recoverConnect().catch(() => {})
+    } else if (alarm.name === ARCHIVE_ALARM) {
+        pruneArchiveNow(true).catch(() => {})
     }
 })
 
@@ -341,12 +353,17 @@ api.notifications.onClicked.addListener(id => {
 
 // step 1's background tab: where X sends it says whether anyone's signed in
 api.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.url) onSetupTabUrl(tabId, changeInfo.url).catch(() => {})
+    if (changeInfo.url) {
+        onSetupTabUrl(tabId, changeInfo.url).catch(() => {})
+        // the post page an x.com tab is on, for the personal archive
+        noteTabUrl(tabId, changeInfo.url).catch(() => {})
+    }
 })
 api.tabs.onRemoved.addListener(tabId => {
     setupTabClosed(tabId).catch(() => {})
     // what that tab scrolled of another account's Replies tab
     forgetTab(tabId).catch(() => {})
+    forgetArchiveTab(tabId).catch(() => {})
 })
 
 // A browser start: no tab closed by quitting said so (tabs.onRemoved), and
@@ -379,6 +396,9 @@ ensureAlarms().catch(() => {})
 updateBadge().catch(() => {})
 // account-check data past its time (at most hourly; the alarm does it too)
 pruneAccountChecks().catch(() => {})
+// the personal archive's daily prune, and one now if the last is a day old
+ensureArchiveAlarm().catch(() => {})
+pruneArchiveNow().catch(() => {})
 
 // a reply posted moments ago with an alarm lost to a worker restart
 getTracked()

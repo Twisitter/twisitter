@@ -1,0 +1,273 @@
+import { dev, expect, fakeXPage, popupUrl, signedInAs, test } from './fixtures.js'
+
+// The personal archive end to end: a post's page as X's web app loads it (an
+// XHR the page hook sees, then the articles drawn), what the background keeps,
+// the note on a later visit, "Check them" as the user, and the popup's
+// settings. The answers are built the way X lays them out (tests/unit/helpers.ts
+// builds the same ones for the unit tests).
+
+const F = '1000000000000000011'
+// the replies the user reads on F's page, and what becomes of each
+const R = {
+    fold: '1900000000000000061', // behind "Show probable spam" now
+    listed: '1900000000000000062', // further down, on the list's next page
+    hidden: '1900000000000000063', // on F's hidden replies
+    gone: '1900000000000000064', // deleted
+    dropped: '1900000000000000065', // there on its own page, in no part of the list
+}
+const me = { userId: '200000009', screenName: 'you', at: Date.now() }
+const PAGE_URL = `https://x.com/writer/status/${F}`
+
+const tweet = (id, { replyTo, text } = {}) => ({
+    __typename: 'Tweet',
+    rest_id: id,
+    core: { user_results: { result: { __typename: 'User', rest_id: '200000005', core: { screen_name: 'writer', name: 'A Writer' } } } },
+    legacy: {
+        full_text: text ?? `words of ${id}`,
+        created_at: 'Mon Jan 05 12:00:00 +0000 2026',
+        conversation_id_str: F,
+        ...(replyTo ? { in_reply_to_status_id_str: replyTo } : {}),
+        reply_count: 0,
+        retweet_count: 0,
+        favorite_count: 1,
+    },
+})
+const item = result => ({ itemType: 'TimelineTweet', tweet_results: { result } })
+const single = (id, result) => ({ entryId: `tweet-${id}`, content: { entryType: 'TimelineTimelineItem', itemContent: item(result) } })
+const thread = result => ({
+    entryId: `conversationthread-${result.rest_id}`,
+    content: { entryType: 'TimelineTimelineModule', items: [{ entryId: `conversationthread-${result.rest_id}-tweet-${result.rest_id}`, item: { itemContent: item(result) } }] },
+})
+const cursor = (value, cursorType, actionText) => ({
+    entryId: `cursor-${cursorType.toLowerCase()}-${value}`,
+    content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineTimelineCursor', value, cursorType, ...(actionText ? { displayTreatment: { actionText } } : {}) } },
+})
+const page = entries => ({ data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries', entries }] } } })
+const reply = id => tweet(id, { replyTo: F, text: `the reply ${id}` })
+
+// X's answers, the first visit's and how things stand later
+function answers() {
+    const first = { [`TweetDetail:${F}:`]: page([single(F, tweet(F, { text: 'the post' })), ...Object.values(R).map(id => thread(reply(id)))]) }
+    const later = {
+        // F, with "Show probable spam" and a next page, as the page and the check read it
+        [`TweetDetail:${F}:`]: page([single(F, tweet(F, { text: 'the post' })), cursor('c-spam', 'ShowMoreThreads', 'Show probable spam'), cursor('c-more', 'Bottom')]),
+        [`TweetDetail:${F}:c-spam`]: page([
+            { entryId: 'label-0', content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineLabel', text: 'Probable spam' } } },
+            thread(reply(R.fold)),
+        ]),
+        [`TweetDetail:${F}:c-more`]: page([thread(reply(R.listed))]),
+        // each reply on its own page
+        [`TweetDetail:${R.hidden}:`]: page([single(F, tweet(F)), single(R.hidden, reply(R.hidden))]),
+        [`TweetDetail:${R.dropped}:`]: page([single(F, tweet(F)), single(R.dropped, reply(R.dropped))]),
+        [`TweetDetail:${R.gone}:`]: page([{ entryId: `tweet-${R.gone}`, content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineTweet', tweet_results: {} } } }]),
+        // F's hidden replies
+        [`ModeratedTimeline:${F}:`]: {
+            data: { tweet: { result: { __typename: 'Tweet', timeline_response: { timeline: { instructions: [{ type: 'TimelineAddEntries', entries: [single(R.hidden, reply(R.hidden))] }] } } } } },
+        },
+    }
+    return { first, later }
+}
+
+// F's page, as X's web app loads it: the answer first, then the articles
+function postPage(shown) {
+    const articles = shown.map(id => ({ user: 'writer', id, text: id === F ? 'the post' : `the reply ${id}` }))
+    return fakeXPage({
+        head: signedInAs(me.userId, me.screenName),
+        script: `
+        addEventListener('load', () => {
+            const get = new XMLHttpRequest()
+            get.open('GET', '/i/api/graphql/DetailQuery1/TweetDetail?variables=' + encodeURIComponent(JSON.stringify({ focalTweetId: '${F}', with_rux_injections: false, rankingMode: 'Relevance' })) + '&features=' + encodeURIComponent(JSON.stringify({ a_flag: true })))
+            get.onload = () => {
+                document.querySelector('main').innerHTML = ${JSON.stringify(
+                    articles
+                        .map(
+                            a =>
+                                `<article data-testid="tweet"><div><a href="/${a.user}/status/${a.id}"><time datetime="2026-01-05T12:00:00.000Z">Jan 5</time></a></div><div><div data-testid="tweetText">${a.text}</div></div></article>`,
+                        )
+                        .join(''),
+                )}
+            }
+            get.send()
+        })`,
+    })
+}
+
+// Routes x.com: F's page (showing `shown`), and X's answers from `table()`.
+// Each read is noted with who made it: the page, or the background.
+async function routeX(context, view) {
+    const reads = []
+    await context.route(PAGE_URL, route => route.fulfill({ status: 200, contentType: 'text/html', body: postPage(view.shown) }))
+    await context.route(/^https:\/\/x\.com\/i\/api\/graphql\//, route => {
+        const request = route.request()
+        const url = new URL(request.url())
+        const op = url.pathname.split('/').pop()
+        const v = JSON.parse(url.searchParams.get('variables') || '{}')
+        const key = `${op}:${v.focalTweetId || v.rootTweetId || ''}:${v.cursor || ''}`
+        reads.push(`${request.serviceWorker() ? 'background' : 'page'} ${key}`)
+        const body = view.table[key]
+        if (body === undefined) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"errors":[{"message":"no route"}]}' })
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    })
+    return reads
+}
+
+// The note sits in a closed shadow root, which page scripts and Playwright's
+// locators can't reach. The DevTools protocol can: it reads the note's words
+// and its buttons, and clicks one as a person would (a trusted click), or
+// from a script (an untrusted one).
+async function onNote(page, work) {
+    const cdp = await page.context().newCDPSession(page)
+    try {
+        const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+        const kids = n => [...(n.children || []), ...(n.shadowRoots || [])]
+        const find = n => {
+            const attrs = n.attributes || []
+            for (let i = 0; i < attrs.length; i += 2) if (attrs[i] === 'class' && attrs[i + 1].split(/\s+/).includes('twisitter-archive-note')) return n
+            for (const c of kids(n)) {
+                const found = find(c)
+                if (found) return found
+            }
+            return null
+        }
+        const host = find(root)
+        if (!host) return await work(cdp, null)
+        const shadow = host.shadowRoots?.[0]
+        const textOf = n => (n.nodeName === 'STYLE' ? '' : n.nodeType === 3 ? n.nodeValue : kids(n).map(textOf).join(''))
+        const buttons = []
+        const collect = n => {
+            if (n.nodeName === 'BUTTON') buttons.push({ text: textOf(n), backendNodeId: n.backendNodeId })
+            kids(n).forEach(collect)
+        }
+        if (shadow) collect(shadow)
+        return await work(cdp, { mode: shadow?.shadowRootType, text: shadow ? textOf(shadow) : '', buttons, inArticleOf: await articleOf(cdp, host) })
+    } finally {
+        await cdp.detach()
+    }
+}
+// the post whose article holds the note
+async function articleOf(cdp, host) {
+    const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: host.backendNodeId })
+    const { result } = await cdp.send('Runtime.callFunctionOn', {
+        objectId: object.objectId,
+        functionDeclaration: `function () { const a = this.closest('article'); const link = a && a.querySelector('a[href*="/status/"]'); return link ? link.getAttribute('href').split('/status/')[1] : null }`,
+        returnByValue: true,
+    })
+    return result.value
+}
+const noteNow = page => onNote(page, (_cdp, note) => note)
+async function clickNote(page, label, { trusted = true } = {}) {
+    await onNote(page, async (cdp, note) => {
+        const button = note?.buttons.find(b => b.text === label)
+        if (!button) throw new Error(`no "${label}" button in the note: ${JSON.stringify(note)}`)
+        if (!trusted) {
+            const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: button.backendNodeId })
+            await cdp.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: 'function () { this.click() }' })
+            return
+        }
+        const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: button.backendNodeId })
+        const q = model.content
+        await page.mouse.click((q[0] + q[4]) / 2, (q[1] + q[5]) / 2)
+    })
+}
+const copiesKept = async worker => (await dev(worker, 'state')).archive?.usage?.copies ?? 0
+
+test("off, as it starts: a post's page keeps nothing and shows no note", async ({ context, worker }) => {
+    const { first } = answers()
+    const reads = await routeX(context, { shown: [F, ...Object.values(R)], table: first })
+    await dev(worker, 'set-local', { me })
+    const page = await context.newPage()
+    await page.goto(PAGE_URL)
+    await expect(page.locator('article')).toHaveCount(6)
+    await page.waitForTimeout(3000)
+    expect(await copiesKept(worker)).toBe(0)
+    expect(await noteNow(page)).toBeNull()
+    expect(reads).toEqual([`page TweetDetail:${F}:`])
+})
+
+test('on: keeps what was read, counts what a later visit no longer shows, and "Check them" says why', async ({ context, worker }) => {
+    test.setTimeout(120000)
+    const { first, later } = answers()
+    const view = { shown: [F, ...Object.values(R)], table: first }
+    const reads = await routeX(context, view)
+    await dev(worker, 'set-local', { me, archive: { on: true, days: 30, resetAt: 0 } })
+
+    // the first visit: the post and its five replies, on screen
+    const page = await context.newPage()
+    await page.goto(PAGE_URL)
+    await expect(page.locator('article')).toHaveCount(6)
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(6)
+    expect(await noteNow(page)).toBeNull()
+
+    // later: X serves F without the replies; the page shows F alone
+    view.shown = [F]
+    view.table = later
+    await page.goto(PAGE_URL)
+    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 15000 }).toContain("5 posts you read here aren't showing now.")
+    const note = await noteNow(page)
+    expect(note.mode).toBe('closed')
+    expect(note.inArticleOf).toBe(F)
+    expect(note.buttons.map(b => b.text)).toContain('Check them')
+    // nothing but the page's own load has read anything
+    expect(reads.filter(r => r.startsWith('background'))).toEqual([])
+
+    // a script's click, and a page message asking for a check, do nothing
+    await clickNote(page, 'Check them', { trusted: false })
+    await page.evaluate(post => window.postMessage({ source: 'twisitter-page', type: 'archive-check', post }, location.origin), F)
+    await page.waitForTimeout(3000)
+    expect(reads.filter(r => r.startsWith('background'))).toEqual([])
+    expect((await noteNow(page)).text).toContain("5 posts you read here aren't showing now.")
+
+    // a person's click: the check, as the user
+    await clickNote(page, 'Check them')
+    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 60000 }).toContain('Hidden by the post')
+    const shown = (await noteNow(page)).text
+    expect(shown).toContain('Not in the list now')
+    expect(shown).toContain(`the reply ${R.dropped}`)
+    expect(shown).toContain("isn't on X for you now.")
+    expect(shown).toContain(`the reply ${R.hidden}`)
+    expect(shown).toContain('is still in the list, further down.')
+    expect(shown).toContain('Probable spam')
+    expect(shown).toContain(`the reply ${R.fold}`)
+    // words only from X's answers now, never ids, and none for the deleted or listed ones
+    expect(shown).not.toContain(`the reply ${R.gone}`)
+    expect(shown).not.toContain(`the reply ${R.listed}`)
+    expect(shown).toContain('Shown as X serves it now.')
+    expect(reads.filter(r => r.startsWith('background'))).toEqual([
+        `background TweetDetail:${F}:`,
+        `background TweetDetail:${F}:c-spam`,
+        `background TweetDetail:${F}:c-more`,
+        `background TweetDetail:${R.dropped}:`,
+        `background TweetDetail:${R.gone}:`,
+        `background TweetDetail:${R.hidden}:`,
+        `background ModeratedTimeline:${F}:`,
+    ])
+    // the deleted reply's copy went
+    expect(await copiesKept(worker)).toBe(5)
+})
+
+test('the popup turns it on, shows what it keeps, and clears it', async ({ context, worker, extensionId }) => {
+    test.setTimeout(90000)
+    const { first } = answers()
+    await routeX(context, { shown: [F, ...Object.values(R)], table: first })
+    await dev(worker, 'set-local', { me })
+    const popup = await context.newPage()
+    await popup.goto(popupUrl(extensionId))
+    const toggle = popup.locator('#archive-on')
+    await expect(toggle).not.toBeChecked()
+    await toggle.check()
+    await expect.poll(async () => (await dev(worker, 'state')).archive.on).toBe(true)
+    await popup.locator('#archive-days').selectOption('7')
+    await expect.poll(async () => (await dev(worker, 'state')).archive.days).toBe(7)
+
+    const page = await context.newPage()
+    await page.goto(PAGE_URL)
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(6)
+
+    await popup.reload()
+    await expect(popup.locator('#archive')).toContainText('6 copies')
+    await popup.getByRole('button', { name: 'Clear saved copies' }).click()
+    await expect(popup.locator('#archive')).toContainText('can’t be undone')
+    await popup.getByRole('button', { name: 'Clear', exact: true }).click()
+    await expect.poll(() => copiesKept(worker)).toBe(0)
+    expect((await dev(worker, 'state')).archive.on).toBe(true)
+})

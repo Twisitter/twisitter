@@ -19,6 +19,7 @@
 // Results are kept 30 days, as ids, states and times.
 
 import api from './api'
+import { checkRunning, claimCheck, releaseCheck } from './busy'
 import type { Relation } from './capture'
 import { checkReply, HIDDEN_STATES, type Position, type Read, type ReplyState } from './check'
 import { getSecondAccount, isConnecting } from './connect'
@@ -424,7 +425,7 @@ export type StartError = Refusal | 'no_tab' | 'already_checking' | 'connecting' 
 // answers once the check has begun; `done` settles when it ends.
 export async function startAccountCheck(tabId: number, onResult: () => void = () => {}): Promise<{ ok: boolean; error?: StartError; done?: Promise<void> }> {
     if (!Number.isInteger(tabId) || tabId < 0) return { ok: false, error: 'no_tab' }
-    if (current) return { ok: false, error: 'already_checking' }
+    if (current || checkRunning()) return { ok: false, error: 'already_checking' }
     if (await isConnecting()) return { ok: false, error: 'connecting' }
     const now = Date.now()
     const seen = (await getSeenTabs(now))[String(tabId)]
@@ -436,8 +437,9 @@ export async function startAccountCheck(tabId: number, onResult: () => void = ()
     if (await accountTrouble(plan.reader)) return { ok: false, error: plan.reader === 'user' ? 'user_trouble' : 'second_trouble' }
     const targets = seen.replies.slice(0, MAX_CHECKED)
     if (!targets.length) return { ok: false, error: 'no_replies' }
-    // checked again before any await of the run: one check at a time
-    if (current) return { ok: false, error: 'already_checking' }
+    // checked again before any await of the run: one check at a time, of
+    // either kind (busy.ts)
+    if (current || !claimCheck('account')) return { ok: false, error: 'already_checking' }
     const read: Read = plan.reader === 'second' && second ? readAsSecondNoted(second) : readAsUserNoted
     const run: AccountRun = {
         userId: seen.userId,
@@ -464,6 +466,7 @@ export async function startAccountCheck(tabId: number, onResult: () => void = ()
         })
         .finally(() => {
             current = null
+            releaseCheck('account')
             onResult()
         })
     current = done

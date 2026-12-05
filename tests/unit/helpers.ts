@@ -36,3 +36,85 @@ export function fakeRead(routes: Record<string, XAnswer | (() => XAnswer)>) {
     }
     return { read, calls }
 }
+
+// --- X's answers built the way X lays them out, for posts the recordings
+// don't hold (the personal archive's tests) ---
+
+export const CREATED = 'Mon Jan 05 12:00:00 +0000 2026'
+export const WRITER = '200000005'
+export interface TweetOpts {
+    replyTo?: string
+    conv?: string
+    user?: string
+    handle?: string
+    text?: string
+    // the reader's relation to the author, as X sends it (relationship_perspectives)
+    rel?: object
+    edits?: string[]
+    legacy?: object
+    extra?: object
+    userExtra?: object
+}
+export const xTweet = (id: string, o: TweetOpts = {}) => ({
+    __typename: 'Tweet',
+    rest_id: id,
+    core: {
+        user_results: {
+            result: {
+                __typename: 'User',
+                rest_id: o.user ?? WRITER,
+                core: { screen_name: o.handle ?? 'writer', name: 'A Writer' },
+                ...(o.rel ? { relationship_perspectives: o.rel } : {}),
+                ...o.userExtra,
+            },
+        },
+    },
+    legacy: {
+        full_text: o.text ?? `words of ${id}`,
+        created_at: CREATED,
+        conversation_id_str: o.conv ?? o.replyTo ?? id,
+        ...(o.replyTo ? { in_reply_to_status_id_str: o.replyTo } : {}),
+        reply_count: 1,
+        retweet_count: 2,
+        favorite_count: 3,
+        ...o.legacy,
+    },
+    ...(o.edits ? { edit_control: { edit_tweet_ids: o.edits } } : {}),
+    ...o.extra,
+})
+// A post's own entry (tweet-<id>), and a reply thread's module
+export const tweetEntry = (result: any, id = result.rest_id) => ({
+    entryId: `tweet-${id}`,
+    content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineTweet', tweet_results: { result } } },
+})
+export const threadEntry = (...results: any[]) => ({
+    entryId: `conversationthread-${results[0].rest_id}`,
+    content: {
+        entryType: 'TimelineTimelineModule',
+        items: results.map(r => ({ entryId: `conversationthread-${results[0].rest_id}-tweet-${r.rest_id}`, item: { itemContent: { itemType: 'TimelineTweet', tweet_results: { result: r } } } })),
+    },
+})
+// A TweetDetail answer, and a ModeratedTimeline one (<post>/hidden)
+export const detailAnswer = (...entries: any[]) => ({ data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries', entries }] } } })
+export const hiddenAnswer = (results: any[], cursor?: string) => ({
+    data: {
+        tweet: {
+            result: {
+                __typename: 'Tweet',
+                timeline_response: {
+                    timeline: {
+                        instructions: [
+                            {
+                                type: 'TimelineAddEntries',
+                                entries: [
+                                    ...results.map(r => tweetEntry(r)),
+                                    ...(cursor ? [{ entryId: `cursor-bottom-${cursor}`, content: { entryType: 'TimelineTimelineCursor', value: cursor, cursorType: 'Bottom' } }] : []),
+                                ],
+                            },
+                        ],
+                    },
+                },
+            },
+        },
+    },
+})

@@ -227,6 +227,89 @@ export async function walkThread(
     return walk
 }
 
+// Where the posts in a post's reply list sit (the personal archive's check,
+// archive-check.ts): the main list, or a part X closes behind a button, with
+// that part's words
+export interface ListHit {
+    part: Position['part']
+    section: string
+}
+export interface ListRead {
+    // the post the list belongs to, as the first page gave it
+    parent?: XTweet
+    // every post the pages read held, the post and those above it included
+    seen: Map<string, ListHit>
+    // a part's page limit stopped the reading: the list went on past it
+    truncated: boolean
+    reads: number
+    stop?: Exclude<AnswerKind, 'ok'>
+    stopDetail?: string
+}
+
+// The list read the way walkThread reads it ("Show probable spam" parts
+// first, a page adding no tweets ends the paging, each part under its own
+// page limit), until each group of ids asked about (a post's versions) has
+// one in it, or the list ends. onAnswer gets each page X answered.
+export async function findInList(
+    read: Read,
+    parentId: string,
+    groups: ReadonlyArray<ReadonlyArray<string>>,
+    onAnswer?: (json: any) => void,
+    maxPages = MAX_THREAD_PAGES,
+    maxFoldPages = MAX_FOLD_PAGES,
+): Promise<ListRead> {
+    const out: ListRead = { seen: new Map(), truncated: false, reads: 0 }
+    // every entry the pages held, notices included: a page adding none ends the paging
+    const seenIds = new Set<string>()
+    const seenCursors = new Set<string>()
+    const queue: Array<{ cursor?: TimelineCursor; fold?: boolean; action?: string }> = [{}]
+    const pagesRead = { list: 0, fold: 0 }
+    const allFound = () => groups.every(g => g.some(id => out.seen.has(id)))
+    while (queue.length && !allFound()) {
+        const entry = queue.shift()!
+        const { cursor } = entry
+        const pageFold = !!entry.fold || (!!cursor && isPromptCursor(cursor))
+        if (pageFold ? pagesRead.fold >= maxFoldPages : pagesRead.list >= maxPages) {
+            out.truncated = true
+            continue
+        }
+        const answer = await read('TweetDetail', tweetDetailVariables(parentId, cursor?.value))
+        out.reads++
+        pagesRead[pageFold ? 'fold' : 'list']++
+        const kind = classifyAnswer(answer)
+        if (kind !== 'ok') {
+            out.stop = kind
+            out.stopDetail = describeAnswer(answer)
+            return out
+        }
+        onAnswer?.(answer.json)
+        const page = parseTimeline(answer.json)
+        const fresh = page.tweets.filter(t => !seenIds.has(t.id))
+        fresh.forEach(t => seenIds.add(t.id))
+        if (!cursor) {
+            out.parent = page.tweets.find(t => t.id === parentId)
+            if (!out.parent) {
+                out.stop = 'error'
+                out.stopDetail = "the answer didn't hold the post"
+                return out
+            }
+            if (out.parent.kind !== 'tweet') return out
+        }
+        for (const t of fresh) {
+            if (t.kind !== 'tweet') continue
+            const part: Position['part'] = pageFold || t.section ? 'fold' : 'list'
+            out.seen.set(t.id, { part, section: t.section || (part === 'fold' ? headingFrom(entry.action || cursor?.actionText || 'Show more replies') : '') })
+        }
+        const prompts = page.cursors.filter(c => isPromptCursor(c) && !seenCursors.has(c.value))
+        const partEnds = pageFold && page.endsBelow
+        const more = fresh.length && !partEnds ? page.cursors.filter(c => c.type === 'Bottom' && !seenCursors.has(c.value)) : []
+        for (const c of [...prompts, ...more]) seenCursors.add(c.value)
+        queue.unshift(...prompts.map(c => ({ cursor: c, fold: true, action: c.actionText })))
+        queue.push(...more.map(c => ({ cursor: c, fold: pageFold, action: pageFold ? entry.action || cursor?.actionText : undefined })))
+    }
+    return out
+}
+
 // <post>/hidden, as the reader sees it: one page holds 20, and a reply the
 // author hid long ago may be further down, so two pages at most
 async function onHiddenPage(read: Read, parentId: string, replyId: string) {
@@ -259,7 +342,7 @@ async function openDirectly(read: Read, replyId: string) {
     return { reads: 1, own }
 }
 
-const DELETED = /deleted/i
+export const DELETED = /deleted/i
 const headingFrom = (actionText: string) => {
     const words = actionText.replace(/^show\s+/i, '')
     return words.charAt(0).toUpperCase() + words.slice(1)

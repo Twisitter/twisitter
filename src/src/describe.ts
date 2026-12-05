@@ -145,6 +145,20 @@ export const ago = (t: number, now = Date.now()): string => {
     return `${Math.round(h / 24)} days ago`
 }
 
+// How long ago, to two units ("3 days, 21 hours ago"), for the personal
+// archive's notes. A time ahead of the clock counts as now.
+export const agoTwo = (t: number, now = Date.now()): string => {
+    const s = Math.max(0, Math.floor((now - t) / 1000))
+    if (s < 60) return 'just now'
+    const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+    const m = Math.floor(s / 60)
+    if (m < 60) return `${unit(m, 'minute')} ago`
+    const h = Math.floor(m / 60)
+    if (h < 24) return `${unit(h, 'hour')}${m % 60 ? `, ${unit(m % 60, 'minute')}` : ''} ago`
+    const d = Math.floor(h / 24)
+    return `${unit(d, 'day')}${h % 24 ? `, ${unit(h % 24, 'hour')}` : ''} ago`
+}
+
 export const ordinal = (n: number): string => {
     const tens = n % 100
     const suffix = tens >= 11 && tens <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'
