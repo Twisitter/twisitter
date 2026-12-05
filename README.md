@@ -125,10 +125,12 @@ and none with fewer than 20 reads left under it.
    "Not in the first pages X lists" when the list was cut short.
 
 A post still on X shows as X serves it in that check, never from the copy, and
-nothing a check finds is stored. A suspended account's post shows as gone for
-now: its copy could show once X's answer for it is recorded
-(`SHOW_SUSPENDED_COPIES`). A copy goes once unseen for 7, 30 or 90 days (the
-user's choice), past 250 MB oldest first, or at "Clear saved copies".
+nothing a check finds is stored. The one exception is a post from an account X
+suspended: it shows the saved copy, with X's notice as the reason, even though
+that notice can't rule out that its author deleted or edited the post first. A
+private account's post gets one line instead. A copy goes once unseen for 7, 30
+or 90 days (the user's choice), past 250 MB oldest first, or at "Clear saved
+copies".
 
 ## Reporting a problem
 

@@ -43,6 +43,7 @@ const R1 = '1900000000000000006' // listed in listed_thread
 const SPAM = '1000000000000000031' // behind "Show probable spam" in spam_section
 const LATE = '1900000000000000050' // a reply the recordings don't hold
 const LATE2 = '1900000000000000051'
+const R2 = '1900000000000000052'
 const ROOT = '1000000000000000001'
 
 describe('what a post page answer holds (readThreadAnswer)', () => {
@@ -371,11 +372,32 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.drop).toEqual([IDS.deletedReply])
     })
 
-    it("keeps the copy of a post X shows a notice for, and shows none of it", async () => {
-        const notice = { __typename: 'TweetUnavailable', reason: 'Suspended' }
+    it("shows the saved copy of a post from an account X suspended, and a private account's as one line", async () => {
+        const suspended = { __typename: 'TweetUnavailable', reason: 'Suspended' }
+        const tombstone = { __typename: 'TweetTombstone', tombstone: { text: { text: 'This Post is from a suspended account. Learn more' } } }
+        const viewer = fakeRead({
+            ...listToEnd,
+            [`TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry(suspended, LATE))),
+            [`TweetDetail:${LATE2}:`]: ok(detailAnswer(tweetEntry(tombstone, LATE2))),
+            [`TweetDetail:${R2}:`]: ok(detailAnswer(tweetEntry(suspended, R2))),
+        })
+        const read = copyOf({ ...record(xTweet(LATE, { replyTo: F, conv: F })), text: 'the words when read' }, 'reply', F)
+        const quoted = copyOf(record(xTweet(LATE2, { conv: F })), 'quoted', F)
+        const followersOnly = copyOf(record(xTweet(R2, { replyTo: F, conv: F, userExtra: { privacy: { protected: true } } })), 'reply', F)
+        expect(followersOnly.authorPrivate).toBe(true)
+        const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [read, quoted, followersOnly] })
+        expect(run.results[0]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE, text: 'the words when read' } })
+        expect(run.results[1]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE2 } })
+        expect(run.results[2]).toMatchObject({ finding: 'suspended' })
+        expect(run.results[2].post).toBeUndefined()
+        // copies stay: X didn't say deleted
+        expect(run.drop).toEqual([])
+    })
+
+    it("keeps the copy of a post behind any other notice, and shows none of it", async () => {
+        const notice = { __typename: 'TweetUnavailable', reason: 'Unavailable' }
         const viewer = fakeRead({ ...listToEnd, [`TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry(notice, LATE))) })
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [replyCopy()] })
-        // a suspended account's copy waits on recording X's answer for one
         expect(run.results[0]).toMatchObject({ finding: 'gone' })
         expect(run.results[0].post).toBeUndefined()
         expect(run.drop).toEqual([])

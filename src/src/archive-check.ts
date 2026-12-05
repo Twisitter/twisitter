@@ -13,9 +13,8 @@
 //    the conversation's first post's. A reply on neither is in no part of the
 //    list. When the post itself can't be seen, its replies have no list.
 //
-// Text shown comes only from these reads. The one exception is an account X
-// suspended, whose copy would show (SHOW_SUSPENDED_COPIES), and that waits on
-// recording how X answers for one.
+// Text shown comes only from these reads. The one exception is a post from
+// an account X suspended, which shows the user's saved copy.
 
 import type { Role, PostRecord } from './archive-copy'
 import { heldBack, isNewer, postResultIn, postResultsIn, readPost, relationIn, type Relation } from './archive-copy'
@@ -27,12 +26,6 @@ import { classifyAnswer, describeAnswer, moderatedVariables, tweetDetailVariable
 // Posts one click checks, and the reads it may take
 export const MAX_CANDIDATES = 10
 export const MAX_READS_PER_CLICK = 20
-// An account X suspended: the saved copy shows only once X's answer for one
-// is recorded, and X is known to keep a deletion from before a suspension as
-// a deletion (the plan's D2). Even then, never a copy of a private account's
-// post, and a copy kept within its edit window may be a version its author
-// replaced. Until then such a post reads as not on X.
-export const SHOW_SUSPENDED_COPIES = false
 // checks in a row X's answers failed, before the rest wait
 const ERRORS_TO_STOP = 2
 // <post>/hidden: pages read, and the replies one page holds
@@ -48,7 +41,8 @@ export type Finding =
     | 'blocked_by'
     // X marks it withheld in some countries: no words (heldBack)
     | 'withheld'
-    // its author's account is suspended: the saved copy
+    // its author's account is suspended: the saved copy, or one line for a
+    // private account's post
     | 'suspended'
     // on the post's hidden-replies list
     | 'hidden'
@@ -261,7 +255,11 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
                 continue
             }
             if ('gone' in opened) {
-                if (opened.suspended && SHOW_SUSPENDED_COPIES && !c.authorPrivate) finish(c, 'suspended', { post: c, fromCopy: true })
+                // X suspended its account: the saved copy, though X's notice
+                // can't rule out that its author deleted or edited it first
+                // (the user's call, the plan's D2). A private account's words
+                // were for its followers: one line.
+                if (opened.suspended) finish(c, 'suspended', c.authorPrivate ? {} : { post: c, fromCopy: true })
                 else {
                     if (opened.deleted || opened.empty) drop.push(c.id)
                     finish(c, 'gone')

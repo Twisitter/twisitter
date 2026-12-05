@@ -14,6 +14,7 @@ const R = {
     hidden: '1900000000000000063', // on F's hidden replies
     gone: '1900000000000000064', // deleted
     dropped: '1900000000000000065', // there on its own page, in no part of the list
+    suspended: '1900000000000000066', // from an account X suspended since
 }
 const me = { userId: '200000009', screenName: 'you', at: Date.now() }
 const PAGE_URL = `https://x.com/writer/status/${F}`
@@ -60,6 +61,7 @@ function answers() {
         [`TweetDetail:${R.hidden}:`]: page([single(F, tweet(F)), single(R.hidden, reply(R.hidden))]),
         [`TweetDetail:${R.dropped}:`]: page([single(F, tweet(F)), single(R.dropped, reply(R.dropped))]),
         [`TweetDetail:${R.gone}:`]: page([{ entryId: `tweet-${R.gone}`, content: { entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineTweet', tweet_results: {} } } }]),
+        [`TweetDetail:${R.suspended}:`]: page([single(R.suspended, { __typename: 'TweetUnavailable', reason: 'Suspended' })]),
         // F's hidden replies
         [`ModeratedTimeline:${F}:`]: {
             data: { tweet: { result: { __typename: 'Tweet', timeline_response: { timeline: { instructions: [{ type: 'TimelineAddEntries', entries: [single(R.hidden, reply(R.hidden))] }] } } } } },
@@ -177,7 +179,7 @@ test("off, as it starts: a post's page keeps nothing and shows no note", async (
     await dev(worker, 'set-local', { me })
     const page = await context.newPage()
     await page.goto(PAGE_URL)
-    await expect(page.locator('article')).toHaveCount(6)
+    await expect(page.locator('article')).toHaveCount(7)
     await page.waitForTimeout(3000)
     expect(await copiesKept(worker)).toBe(0)
     expect(await noteNow(page)).toBeNull()
@@ -191,18 +193,18 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     const reads = await routeX(context, view)
     await dev(worker, 'set-local', { me, archive: { on: true, days: 30, resetAt: 0 } })
 
-    // the first visit: the post and its five replies, on screen
+    // the first visit: the post and its six replies, on screen
     const page = await context.newPage()
     await page.goto(PAGE_URL)
-    await expect(page.locator('article')).toHaveCount(6)
-    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(6)
+    await expect(page.locator('article')).toHaveCount(7)
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(7)
     expect(await noteNow(page)).toBeNull()
 
     // later: X serves F without the replies; the page shows F alone
     view.shown = [F]
     view.table = later
     await page.goto(PAGE_URL)
-    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 15000 }).toContain("5 posts you read here aren't showing now.")
+    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 15000 }).toContain("6 posts you read here aren't showing now.")
     const note = await noteNow(page)
     expect(note.mode).toBe('closed')
     expect(note.inArticleOf).toBe(F)
@@ -215,7 +217,7 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     await page.evaluate(post => window.postMessage({ source: 'twisitter-page', type: 'archive-check', post }, location.origin), F)
     await page.waitForTimeout(3000)
     expect(reads.filter(r => r.startsWith('background'))).toEqual([])
-    expect((await noteNow(page)).text).toContain("5 posts you read here aren't showing now.")
+    expect((await noteNow(page)).text).toContain("6 posts you read here aren't showing now.")
 
     // a person's click: the check, as the user
     await clickNote(page, 'Check them')
@@ -228,7 +230,11 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     expect(shown).toContain('is still in the list, further down.')
     expect(shown).toContain('Probable spam')
     expect(shown).toContain(`the reply ${R.fold}`)
-    // words only from X's answers now, never ids, and none for the deleted or listed ones
+    // an account X suspended: the copy kept when it was read
+    expect(shown).toContain('Account suspended')
+    expect(shown).toContain('Your copy, kept in this browser when you read it')
+    expect(shown).toContain(`the reply ${R.suspended}`)
+    // other words only from X's answers now, never ids, and none for the deleted or listed ones
     expect(shown).not.toContain(`the reply ${R.gone}`)
     expect(shown).not.toContain(`the reply ${R.listed}`)
     expect(shown).toContain('Shown as X serves it now.')
@@ -236,13 +242,14 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
         `background TweetDetail:${F}:`,
         `background TweetDetail:${F}:c-spam`,
         `background TweetDetail:${F}:c-more`,
+        `background TweetDetail:${R.suspended}:`,
         `background TweetDetail:${R.dropped}:`,
         `background TweetDetail:${R.gone}:`,
         `background TweetDetail:${R.hidden}:`,
         `background ModeratedTimeline:${F}:`,
     ])
-    // the deleted reply's copy went
-    expect(await copiesKept(worker)).toBe(5)
+    // the deleted reply's copy went; the suspended account's stays
+    expect(await copiesKept(worker)).toBe(6)
 })
 
 test('the popup turns it on, shows what it keeps, and clears it', async ({ context, worker, extensionId }) => {
@@ -261,10 +268,10 @@ test('the popup turns it on, shows what it keeps, and clears it', async ({ conte
 
     const page = await context.newPage()
     await page.goto(PAGE_URL)
-    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(6)
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(7)
 
     await popup.reload()
-    await expect(popup.locator('#archive')).toContainText('6 copies')
+    await expect(popup.locator('#archive')).toContainText('7 copies')
     await popup.getByRole('button', { name: 'Clear saved copies' }).click()
     await expect(popup.locator('#archive')).toContainText('can’t be undone')
     await popup.getByRole('button', { name: 'Clear', exact: true }).click()
