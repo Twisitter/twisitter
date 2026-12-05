@@ -186,7 +186,9 @@ const mergePages = (...lists: Array<Array<{ post: string; role: Role }>>) => {
 // What one page sent, already checked (archive-copy.ts cleanCopy, inChain),
 // read on `post`'s page by `readerId`. A later read overwrites the words and
 // keeps when it was first kept. A newer version of an edited post replaces
-// the older one's copy; an older version never replaces a newer one. A post
+// the older one's copy; an older version never replaces a newer one. A
+// version list comes from the page, so only a copy by the same author in the
+// same conversation counts as another version, each once. A post
 // whose copy was dropped comes back only from a read after the drop. Returns
 // how many it kept and the bytes it added.
 export const keepCopies = (copies: PageCopy[], post: string, readerId: string): Promise<{ kept: number; bytes: number }> =>
@@ -200,10 +202,10 @@ export const keepCopies = (copies: PageCopy[], post: string, readerId: string): 
             if (taken) s.takenDown.delete(c.id)
             // the post's other versions: a newer one kept stands, older ones go
             const others: Copy[] = []
-            for (const e of c.editIds || []) {
+            for (const e of new Set(c.editIds || [])) {
                 if (e === c.id) continue
                 const other: Copy | undefined = await request(s.copies.get(e))
-                if (other) others.push(other)
+                if (other && other.authorId === c.authorId && other.conversationId === c.conversationId) others.push(other)
             }
             if (others.some(o => isNewer(o.id, c.id))) continue
             let carried: Array<{ post: string; role: Role }> = []
@@ -259,10 +261,13 @@ export const dropCopies = (ids: string[], now: number): Promise<number> =>
         return dropped
     })
 
+// How many copies there are (counted, so the popup's Clear shows whenever
+// there's one), and their size
 export const archiveUsage = (): Promise<{ copies: number; bytes: number }> =>
     inTransaction('readonly', async s => {
         const t = await readTotals(s)
-        return { copies: t.count, bytes: t.bytes }
+        const copies: number = await request(s.copies.count())
+        return { copies, bytes: copies ? t.bytes : 0 }
     })
 
 export const clearArchive = (): Promise<void> =>

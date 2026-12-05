@@ -181,6 +181,8 @@ describe('what the background takes from a page', () => {
         for (const k of ['extra', 'avatar', 'authorPrivate', 'following']) expect(c).not.toHaveProperty(k)
         // a time a little ahead is taken as now
         expect(cleanCopy(good({ seen: NOW + MINUTE }), NOW)!.seen).toBe(NOW)
+        // a version named twice is kept once
+        expect(cleanCopy(good({ editIds: [LATE2, LATE, LATE2] }), NOW)!.editIds).toEqual([LATE2, LATE])
     })
 
     it('refuses anything out of shape', () => {
@@ -319,7 +321,6 @@ describe('"Check them" (runArchiveCheck)', () => {
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [copy] })
         expect(run.results[0]).toMatchObject({ finding: 'fold', section: 'Probable spam', post: { id: SPAM, screenName: 'viewer' } })
         expect(run.results[0].post!.text).not.toBe('the words when read')
-        expect(run.results[0].fromCopy).toBeUndefined()
     })
 
     it("says a reply X serves on its own page but in no part of the list isn't in the list now", async () => {
@@ -350,18 +351,47 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.results[1].post?.id).toBe(LATE2)
     })
 
-    it("doesn't blame X when the hidden replies run on past the pages read", async () => {
-        const many = (from: number) => Array.from({ length: 20 }, (_, i) => xTweet(String(1900000000000000100n + BigInt(from + i)), { replyTo: F, conv: F }))
-        const viewer = fakeRead({
+    it("doesn't blame X when the hidden replies may run on past the pages read, short pages too", async () => {
+        // X's pages can come short of the list's end: a page that leaves a
+        // cursor says there may be more, however few it held
+        const some = (from: number, n: number) => Array.from({ length: n }, (_, i) => xTweet(String(1900000000000000100n + BigInt(from + i)), { replyTo: F, conv: F }))
+        for (const size of [20, 2]) {
+            const viewer = fakeRead({
+                ...listToEnd,
+                [`TweetDetail:${LATE}:`]: ownPage(lateReply()),
+                [`ModeratedTimeline:${F}:`]: ok(hiddenAnswer(some(0, size), 'hidden-2')),
+                [`ModeratedTimeline:${F}:hidden-2`]: ok(hiddenAnswer(some(size, size), 'hidden-3')),
+            })
+            const run = await runArchiveCheck({ read: viewer.read, post: F, rootId: F, candidates: [replyCopy()] })
+            expect(run.results[0].finding, String(size)).toBe('unknown')
+            expect(run.results[0].post).toBeUndefined()
+            expect(viewer.calls).toContain(`ModeratedTimeline:${F}:hidden-2`)
+            expect(viewer.calls).not.toContain(`ModeratedTimeline:${F}:hidden-3`)
+        }
+        // a page with no cursor ends the list: the reply is in no part of it
+        const ended = fakeRead({
             ...listToEnd,
             [`TweetDetail:${LATE}:`]: ownPage(lateReply()),
-            [`ModeratedTimeline:${F}:`]: ok(hiddenAnswer(many(0), 'hidden-2')),
-            [`ModeratedTimeline:${F}:hidden-2`]: ok(hiddenAnswer(many(20), 'hidden-3')),
+            [`ModeratedTimeline:${F}:`]: ok(hiddenAnswer(some(0, 2))),
         })
-        const run = await runArchiveCheck({ read: viewer.read, post: F, rootId: F, candidates: [replyCopy()] })
-        expect(run.results[0].finding).toBe('unknown')
-        expect(run.results[0].post).toBeUndefined()
-        expect(viewer.calls).not.toContain(`ModeratedTimeline:${F}:hidden-3`)
+        const run = await runArchiveCheck({ read: ended.read, post: F, rootId: F, candidates: [replyCopy()] })
+        expect(run.results[0].finding).toBe('not_listed')
+    })
+
+    it('finds a reply on a hidden list under an older version than the one X serves now', async () => {
+        // the copy is a first version; X serves its newest, and its author's
+        // hidden list holds the first
+        const first = '1900000000000000053'
+        const newest = '1900000000000000054'
+        const edited = (id: string) => xTweet(id, { replyTo: F, conv: F, edits: [first, newest] })
+        const viewer = fakeRead({
+            ...listToEnd,
+            [`TweetDetail:${first}:`]: ownPage(edited(first)),
+            [`TweetDetail:${newest}:`]: ownPage(edited(newest)),
+            [`ModeratedTimeline:${F}:`]: ok(hiddenAnswer([edited(first)])),
+        })
+        const run = await runArchiveCheck({ read: viewer.read, post: F, rootId: F, candidates: [replyCopy(first)] })
+        expect(run.results[0]).toMatchObject({ id: first, finding: 'hidden', post: { id: newest } })
     })
 
     it("drops the copy of a deleted reply and says only that it isn't on X", async () => {
@@ -372,7 +402,8 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.drop).toEqual([IDS.deletedReply])
     })
 
-    it("shows the saved copy of a post from an account X suspended, a private account's too", async () => {
+    it('says a post is from an account X suspended, with no words, and keeps its copy', async () => {
+        // the words would come from the copy, which the page sent
         const suspended = { __typename: 'TweetUnavailable', reason: 'Suspended' }
         const tombstone = { __typename: 'TweetTombstone', tombstone: { text: { text: 'This Post is from a suspended account. Learn more' } } }
         const viewer = fakeRead({
@@ -385,20 +416,42 @@ describe('"Check them" (runArchiveCheck)', () => {
         const quoted = copyOf(record(xTweet(LATE2, { conv: F })), 'quoted', F)
         const followersOnly = copyOf(record(xTweet(R2, { replyTo: F, conv: F, userExtra: { privacy: { protected: true } } })), 'reply', F)
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [read, quoted, followersOnly] })
-        expect(run.results[0]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE, text: 'the words when read' } })
-        expect(run.results[1]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: LATE2 } })
-        expect(run.results[2]).toMatchObject({ finding: 'suspended', fromCopy: true, post: { id: R2 } })
+        expect(run.results.map(r => [r.id, r.finding])).toEqual([
+            [LATE, 'suspended'],
+            [LATE2, 'suspended'],
+            [R2, 'suspended'],
+        ])
+        expect(run.results.every(r => !r.post)).toBe(true)
+        expect(JSON.stringify(run)).not.toContain('the words when read')
         // copies stay: X didn't say deleted
         expect(run.drop).toEqual([])
     })
 
-    it("keeps the copy of a post behind any other notice, and shows none of it", async () => {
-        const notice = { __typename: 'TweetUnavailable', reason: 'Unavailable' }
-        const viewer = fakeRead({ ...listToEnd, [`TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry(notice, LATE))) })
-        const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [replyCopy()] })
-        expect(run.results[0]).toMatchObject({ finding: 'gone' })
-        expect(run.results[0].post).toBeUndefined()
+    it("keeps the copy of a post behind any other notice, a notice with no reason too, and shows none of it", async () => {
+        const viewer = fakeRead({
+            ...listToEnd,
+            [`TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry({ __typename: 'TweetUnavailable', reason: 'Unavailable' }, LATE))),
+            [`TweetDetail:${LATE2}:`]: ok(detailAnswer(tweetEntry({ __typename: 'TweetUnavailable' }, LATE2))),
+        })
+        const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [replyCopy(), replyCopy(LATE2)] })
+        expect(run.results.map(r => r.finding)).toEqual(['gone', 'gone'])
+        expect(run.results.every(r => !r.post)).toBe(true)
         expect(run.drop).toEqual([])
+    })
+
+    it("says nothing of a post whose record it can't read, and keeps its copy", async () => {
+        // a record in a shape X hasn't sent before, bare and wrapped
+        const viewer = fakeRead({
+            ...listToEnd,
+            [`TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry({ __typename: 'TweetInSomeNewShape', words: 'new' }, LATE))),
+            [`TweetDetail:${LATE2}:`]: ok(detailAnswer(tweetEntry({ __typename: 'TweetWithVisibilityResults', tweet: { __typename: 'TweetInSomeNewShape' } }, LATE2))),
+        })
+        const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [replyCopy(), replyCopy(LATE2)] })
+        expect(run.results.map(r => r.finding)).toEqual(['unknown', 'unknown'])
+        expect(run.results[0].stop).toBe("the post's record couldn't be read")
+        expect(run.drop).toEqual([])
+        // two in a row: the rest wait
+        expect(run.stop).toBe('failing')
     })
 
     it('shows no words of a post X marks as withheld, on its own page or behind a button', async () => {
@@ -509,7 +562,8 @@ describe('"Check them" (runArchiveCheck)', () => {
         const capped = await runArchiveCheck({ read: many.read, post: F, candidates: ids.map(id => replyCopy(id)) })
         expect(capped.reads).toBe(MAX_READS_PER_CLICK)
         expect(many.calls).toHaveLength(MAX_READS_PER_CLICK)
-        expect(capped.stop).toBe('read_limit')
+        // the click's own limit, not the account's
+        expect(capped.stop).toBe('click_limit')
         expect(capped.results.filter(r => r.finding === 'unknown').length).toBeGreaterThan(0)
     })
 
@@ -526,6 +580,11 @@ describe('"Check them" (runArchiveCheck)', () => {
         const picked = pickCandidates([...replies, c('1000000000000000005', 'above'), c(F, 'post'), c('1800000000000000001', 'quoted')], F)
         expect(picked).toHaveLength(MAX_CANDIDATES)
         expect(picked.slice(0, 4).map(p => p.id)).toEqual([F, '1000000000000000005', '1800000000000000001', '1900000000000000311'])
+        // the posts a check reached lately go last, so Check again gets to the rest
+        const reached = new Set([F, '1000000000000000005', '1800000000000000001', ...replies.slice(5).map(r => r.id)])
+        const again = pickCandidates([...replies, c('1000000000000000005', 'above'), c(F, 'post'), c('1800000000000000001', 'quoted')], F, reached)
+        expect(again.slice(0, 5).map(p => p.id)).toEqual(['1900000000000000304', '1900000000000000303', '1900000000000000302', '1900000000000000301', '1900000000000000300'])
+        expect(again.slice(5).map(p => p.id)).toEqual([F, '1000000000000000005', '1800000000000000001', '1900000000000000311', '1900000000000000310'])
     })
 })
 

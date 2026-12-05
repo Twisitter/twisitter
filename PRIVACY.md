@@ -72,9 +72,10 @@ Only in your browser's extension storage:
   but no account's name or id, no cookies, and nothing your posts say;
 - if you turn on "Posts you read", its copies of the posts you read (see the
   next section), its settings, and how much it kept today; and, while it's on,
-  which post each x.com tab is on and the posts whose notes it counted, to
-  hold those to 200 an hour. The tabs' posts and the counted ones go when you
-  turn it off or the browser restarts.
+  which post each x.com tab is on, the posts whose notes it counted, to hold
+  those to 200 an hour, and for an hour which posts "Check them" reached on
+  each post page, so that "Check again" checks the others first. These go
+  when you turn it off or the browser restarts.
 
 ## Posts you read (only if you turn it on)
 
@@ -104,9 +105,11 @@ it's on:
   posts you read there that the page doesn't show now. It shows nothing more
   until you click "Check them", which reads as you (see "What it reads"
   above) and shows what X says about each: hidden by the post's author,
-  behind "Show probable spam", no longer in the list, or not on X for you at
-  all. A post still on X shows as X serves it in that check. A post from an
-  account X suspended shows your saved copy. Nothing a check finds is stored.
+  behind "Show probable spam", no longer in the list, from an account X
+  suspended, or not on X for you at all. A post still on X shows as X serves
+  it in that check, never from your copy. What a check finds isn't stored,
+  apart from the deleted posts' ids (see "How long") and, for an hour, which
+  posts it reached.
 - **How long:** a copy goes once you haven't seen it for the days you choose,
   7, 30 or 90 (30 at first). Past 250 MB, the copies you saw longest ago go
   first. When "Check them" finds a post deleted, or nothing where it was, its

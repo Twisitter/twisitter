@@ -529,8 +529,7 @@ const usageLine = (u: { copies: number; bytes: number } | null) => {
 const ARCHIVE_TEXT =
     'Back on a post’s page, a note under the post counts the posts you read there that aren’t showing now. ' +
     'Its Check them button opens the post’s reply lists and those posts’ own pages on X as you, and shows what X says about each: ' +
-    'hidden by the post’s author, behind “Show probable spam”, no longer in the list, or not on X for you at all. ' +
-    'For a post from an account X suspended, it shows your copy. ' +
+    'hidden by the post’s author, behind “Show probable spam”, no longer in the list, from an account X suspended, or not on X for you at all. ' +
     'A copy holds a post’s words, who posted it, its counts and when, never pictures or videos. ' +
     'Copies stay in this browser and never leave it, and each goes after the days you pick. ' +
     'Clearing the browser’s history doesn’t remove them; Clear saved copies does. A nearly full disk may make the browser remove them.'

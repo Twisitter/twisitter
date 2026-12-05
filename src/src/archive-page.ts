@@ -17,9 +17,10 @@ import { ArchiveNote, type NoteView, type ResultView } from './archive-note'
 import { articleTweetId } from './note'
 
 // How long the answers pause before the note counts, and keeps wait to go
-// together
+// together, but never longer than FLUSH_MAX_MS while the page keeps changing
 const COUNT_AFTER_MS = 1000
 const FLUSH_AFTER_MS = 1000
+const FLUSH_MAX_MS = 5000
 // What a check found shows this long, then the note counts again
 export const RESULTS_MS = 10 * 60 * 1000
 const MAX_PER_MESSAGE = 100
@@ -46,8 +47,13 @@ interface Visit {
     quotes: Map<string, string>
     // articles seen on screen with their content, and when
     onScreen: Map<string, number>
+    // posts waiting to go, since when, and the send waiting for them
     outbox: PageCopy[]
+    waitingSince?: number
+    flushTimer?: ReturnType<typeof setTimeout>
     sent: Set<string>
+    // the tab went to another page since
+    away?: boolean
     answers: number
     count: number
     again: boolean
@@ -57,7 +63,7 @@ interface Visit {
 }
 
 export interface ArchivePage {
-    onAnswer(msg: { focalTweetId?: unknown; text?: unknown }): void
+    onAnswer(msg: { focalTweetId?: unknown; text?: unknown; cursor?: unknown }): void
     onChanged(): void
     onProgress(msg: { post?: unknown; done?: unknown; total?: unknown }): void
 }
@@ -66,11 +72,10 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
     let on: boolean | null = null
     let asking: Promise<void> | null = null
     // answers that came before the background said whether the archive is on
-    let early: Array<{ focalTweetId?: unknown; text?: unknown }> = []
+    let early: Array<{ focalTweetId?: unknown; text?: unknown; cursor?: unknown }> = []
     const visits = new Map<string, Visit>()
     const note = new ArchiveNote({ check: () => void checkNow(), open: () => void send({ action: 'archive-open' }) })
     let countTimer: ReturnType<typeof setTimeout> | undefined
-    let flushTimer: ReturnType<typeof setTimeout> | undefined
     let foldTimer: ReturnType<typeof setTimeout> | undefined
 
     const postNow = () => statusIdFromUrl(location.href)
@@ -79,7 +84,12 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         if (!v) {
             v = { post, focal: 'absent', showing: new Set(), pending: new Map(), quotes: new Map(), onScreen: new Map(), outbox: [], sent: new Set(), answers: 0, count: 0, again: false }
             visits.set(post, v)
-            if (visits.size > MAX_VISITS) visits.delete(visits.keys().next().value!)
+            if (visits.size > MAX_VISITS) {
+                const oldest = visits.keys().next().value!
+                const gone = visits.get(oldest)
+                if (gone?.outbox.length) void flush(gone)
+                visits.delete(oldest)
+            }
         }
         return v
     }
@@ -109,7 +119,7 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
 
     // --- what the page loaded ---
 
-    function onAnswer(msg: { focalTweetId?: unknown; text?: unknown }) {
+    function onAnswer(msg: { focalTweetId?: unknown; text?: unknown; cursor?: unknown }) {
         if (on === false) return
         if (on === null) {
             // the page says who's signed in once it has loaded
@@ -128,6 +138,12 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         }
         const answer = readThreadAnswer(json, post)
         const v = visitFor(post)
+        // X's first page of the post, fetched afresh on a return from another
+        // page: what shows now, and the posts read now, start over
+        if (msg.cursor === undefined && answer.focal !== 'absent') {
+            if (v.away) restart(v)
+            v.away = false
+        }
         v.answers++
         if (answer.focal !== 'absent') v.focal = answer.focal
         if (answer.conversationId) v.conversationId = answer.conversationId
@@ -146,8 +162,19 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         countTimer = setTimeout(() => void count(), COUNT_AFTER_MS)
     }
 
+    // Back from another page: the posts it shows, and those read, anew
+    function restart(v: Visit) {
+        v.showing = new Set()
+        v.focal = 'absent'
+        v.pending.clear()
+        v.quotes.clear()
+        v.onScreen.clear()
+        v.sent.clear()
+    }
+
     // A post's article showed its content: it's kept, with the post it quotes
     function ready(v: Visit, id: string, seen: number) {
+        let added = false
         for (const which of [id, v.quotes.get(id)]) {
             const pending = which ? v.pending.get(which) : undefined
             if (!which || !pending) continue
@@ -155,14 +182,29 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
             v.pending.delete(which)
             v.sent.add(which)
             v.outbox.push({ ...pending.post, role: pending.role, seen })
+            added = true
         }
-        if (v.outbox.length) {
-            clearTimeout(flushTimer)
-            flushTimer = setTimeout(() => void flush(v), FLUSH_AFTER_MS)
-        }
+        if (added) later(v)
+    }
+
+    // Each visit's posts go once the page pauses a second, and at most
+    // FLUSH_MAX_MS after the first of them
+    function later(v: Visit) {
+        const now = Date.now()
+        v.waitingSince ??= now
+        clearTimeout(v.flushTimer)
+        v.flushTimer = setTimeout(() => void flush(v), Math.max(0, Math.min(FLUSH_AFTER_MS, v.waitingSince + FLUSH_MAX_MS - now)))
+    }
+
+    // What waits goes now: the tab is hidden or closing
+    function flushAll() {
+        for (const v of visits.values()) if (v.outbox.length) void flush(v)
     }
 
     async function flush(v: Visit) {
+        clearTimeout(v.flushTimer)
+        v.flushTimer = undefined
+        v.waitingSince = undefined
         const user = pageUser()
         const conversationId = v.conversationId || v.outbox.find(c => !c.role.startsWith('quoted'))?.conversationId
         if (!on || !user || !conversationId) return
@@ -276,6 +318,12 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         queued = false
         const post = postNow()
         if (post !== lastPost) {
+            // the post left: its posts read go now, and a return starts afresh
+            const left = lastPost ? visits.get(lastPost) : undefined
+            if (left) {
+                left.away = true
+                if (left.outbox.length) void flush(left)
+            }
             lastPost = post
             render()
             void count()
@@ -305,6 +353,10 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
     setInterval(() => {
         if (postNow() !== lastPost) schedule()
     }, 1000)
+    addEventListener('pagehide', flushAll)
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushAll()
+    })
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => void askOn(), { once: true })
     else void askOn()
 

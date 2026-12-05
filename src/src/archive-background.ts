@@ -98,6 +98,7 @@ export async function clearArchiveNow() {
         await setLocal(KEYS.archive, { ...was, resetAt: Date.now() })
         await clearArchive()
         await api.storage.local.remove([KEYS.archiveDay, KEYS.archiveRoom])
+        await forgetReached()
     })
     await tellTabs()
     return { ok: true }
@@ -151,13 +152,15 @@ export async function forgetArchiveTab(tabId: number) {
     if (tabStates.delete(tabId)) await saveTabs()
 }
 
-// Turned off: the tabs' places and the posts counted go too
+// Turned off: the tabs' places, the posts counted and what checks reached go
+// too
 async function forgetPlaces() {
     await loadTabs()
     tabStates.clear()
     counted = Promise.resolve({})
+    reached = Promise.resolve({})
     const area = sessionArea()
-    if (area?.remove) await area.remove([TABS_KEY, COUNTED_KEY]).catch(() => {})
+    if (area?.remove) await area.remove([TABS_KEY, COUNTED_KEY, REACHED_KEY]).catch(() => {})
 }
 
 // Whether a message about `post` may come from this tab now
@@ -189,7 +192,9 @@ async function pageSender(msg: any, sender: chrome.runtime.MessageSender): Promi
     if (!me || msg.pageUserId !== me.userId) return null
     // x.com here is signed in to the second account for now
     if ((await accountTrouble('user'))?.state === 'other_account') return null
-    if (!(await onPost(tab.id, String(sender.url || tab.url || ''), msg.post))) return null
+    // the tab's own address: the page's (sender.url) stays the one it
+    // loaded at, while X moves between pages without a load
+    if (!(await onPost(tab.id, String(tab.url || sender.url || ''), msg.post))) return null
     return { me, post: msg.post, tabId: tab.id }
 }
 
@@ -320,6 +325,41 @@ async function onCount(msg: any, sender: chrome.runtime.MessageSender) {
     return { ok: true, count: (await missingOn(who.post, who.me.userId, showing, settings, Date.now())).length }
 }
 
+// The posts checks on a post reached in the last hour, oldest first, so the
+// next click there checks the others first. Kept beside the tabs' places.
+const REACHED_KEY = 'archive_checked'
+const REACHED_POSTS = 50
+const REACHED_IDS = 500
+type Reached = Record<string, { at: number; ids: string[] }>
+let reached: Promise<Reached> | null = null
+const loadReached = () =>
+    (reached ??= (async () => {
+        const area = sessionArea()
+        const got = area?.get ? await area.get(REACHED_KEY).catch(() => null) : null
+        const all = got?.[REACHED_KEY]
+        return all && typeof all === 'object' ? (all as Reached) : {}
+    })())
+async function reachedOn(post: string, now: number): Promise<Set<string>> {
+    const had = (await loadReached())[post]
+    return new Set(had && now - had.at < HOUR && had.at <= now && Array.isArray(had.ids) ? had.ids : [])
+}
+// `around`: every post here had been reached, so this check began again
+async function noteReached(post: string, ids: string[], around: boolean, now: number) {
+    const all = await loadReached()
+    // an hour old, or from a clock since set back
+    for (const [p, r] of Object.entries(all)) if (!(now - r.at < HOUR) || r.at > now) delete all[p]
+    const had = around ? [] : all[post]?.ids || []
+    all[post] = { at: now, ids: [...new Set([...had, ...ids])].slice(-REACHED_IDS) }
+    for (const [p] of Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(REACHED_POSTS)) delete all[p]
+    const area = sessionArea()
+    if (area?.set) await area.set({ [REACHED_KEY]: all }).catch(() => {})
+}
+async function forgetReached() {
+    reached = Promise.resolve({})
+    const area = sessionArea()
+    if (area?.remove) await area.remove(REACHED_KEY).catch(() => {})
+}
+
 // Why the next read shouldn't go now, if there's a reason: the account
 // check's guards (account-check.ts whyStop), and the archive turned off
 async function whyStop(meId: string): Promise<string | null> {
@@ -349,7 +389,6 @@ const resultView = (r: ArchiveResult) => ({
     readAt: r.readAt,
     ...(r.section ? { section: r.section } : {}),
     ...(r.post && WITH_TEXT.has(r.finding) ? { post: shownPost(r.post) } : {}),
-    ...(r.fromCopy ? { fromCopy: true } : {}),
     ...(r.stop ? { stop: r.stop } : {}),
 })
 
@@ -368,7 +407,12 @@ async function onCheck(msg: any, sender: chrome.runtime.MessageSender) {
     if (!missing.length) return { ok: true, results: [], more: 0 }
     if (!claimCheck('archive')) return { ok: false, error: 'already_checking' }
     try {
-        const candidates = pickCandidates(missing, who.post)
+        // the posts checks here reached lately go last; all of them, and it
+        // goes around again
+        let done = await reachedOn(who.post, now)
+        const around = missing.every(c => done.has(c.id))
+        if (around) done = new Set()
+        const candidates = pickCandidates(missing, who.post, done)
         // the conversation's first post, from a copy in it
         const rootId = (await copiesOnPage(who.post)).find(c => c.pages.some(p => p.post === who.post && !p.role.startsWith('quoted')))?.conversationId
         const run = await runArchiveCheck({
@@ -380,6 +424,12 @@ async function onCheck(msg: any, sender: chrome.runtime.MessageSender) {
             progress: (done, total) => void api.tabs.sendMessage(who.tabId, { action: 'archive-progress', post: who.post, done, total })?.catch?.(() => {}),
         })
         if (run.drop.length) await inTurn(() => dropCopies(run.drop, Date.now()))
+        await noteReached(
+            who.post,
+            run.results.filter(r => r.finding !== 'unknown').map(r => r.id),
+            around,
+            Date.now(),
+        )
         return { ok: true, results: run.results.map(resultView), more: missing.length - candidates.length, ...(run.stop ? { stop: run.stop } : {}) }
     } finally {
         releaseCheck('archive')

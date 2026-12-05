@@ -111,26 +111,30 @@ threads it often counts replies the page simply hasn't loaded yet.
 "Check them", a person's click in the note, reads as the user
 (`src/src/archive-check.ts`): at most 10 posts and 20 reads a click, one check
 at a time with the account check (`src/src/busy.ts`), under the same read cap,
-and none with fewer than 20 reads left under it.
+and none with fewer than 20 reads left under it. The posts a check on that
+post reached in the last hour go last, so "Check again" gets to the others.
 
 1. The post's reply list, read as the reply check reads it, "Show probable
    spam" included, finds the replies still listed or folded away.
 2. Each post left is opened directly, by its newest version if it was edited.
    Deleted, empty or unavailable: "isn't on X for you now", and the copy goes
    when X says deleted or shows nothing. A mute or block says so, without the
-   text, as does X's mark for a post withheld in some countries.
+   text, as do an account X suspended and X's mark for a post withheld in some
+   countries. A record Twisitter can't read says nothing, and its copy stays.
 3. Live direct replies still missing are looked for on the post's
    hidden-replies page, and on the conversation's first post's, two pages
-   each: "Hidden by the post's author". Otherwise "Not in the list now", or
-   "Not in the first pages X lists" when the list was cut short.
+   each, by any of their versions: "Hidden by the post's author" (or "the
+   first post's author"). Otherwise "Not in the list now", or "Not in the first
+   pages X lists" when the list was cut short. A hidden list that goes on past
+   the pages read says nothing.
 
-A post still on X shows as X serves it in that check, never from the copy, and
-nothing a check finds is stored. The one exception is a post from an account X
-suspended: it shows the saved copy, with X's notice as the reason, even though
-that notice can't rule out that its author deleted or edited the post first,
-and even if the account was private. A copy goes once unseen for 7, 30 or 90
-days (the user's choice), past 250 MB oldest first, or at "Clear saved
-copies".
+A post still on X shows as X serves it in that check, never from the copy: the
+page sent the copies, and a script in the page could have changed them. So a
+post from an account X suspended shows no words. What a check finds isn't
+kept, apart from the ids of the posts X says are deleted (90 days, so a late
+keep can't bring one back) and, for an hour, which posts it reached. A copy
+goes once unseen for 7, 30 or 90 days (the user's choice), past 250 MB oldest
+first, or at "Clear saved copies".
 
 ## Reporting a problem
 

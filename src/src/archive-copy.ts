@@ -322,7 +322,7 @@ export function cleanCopy(raw: any, now: number): PageCopy | null {
         ...(raw.inReplyTo ? { inReplyTo: raw.inReplyTo } : {}),
         ...(raw.quotedId ? { quotedId: raw.quotedId } : {}),
         ...(raw.quotedScreenName ? { quotedScreenName: raw.quotedScreenName } : {}),
-        ...(raw.editIds ? { editIds: [...raw.editIds] } : {}),
+        ...(raw.editIds ? { editIds: [...new Set<string>(raw.editIds)] } : {}),
         authorId: raw.authorId,
         screenName: raw.screenName,
         name: raw.name.slice(0, MAX_NAME),

@@ -28,7 +28,6 @@ export interface ResultView {
     readAt: number
     section?: string
     post?: ShownPost
-    fromCopy?: boolean
     stop?: string
 }
 
@@ -118,7 +117,6 @@ const WHICH: Record<Role, string> = {
 // The pill each finding wears, and whether it's red (X or the post's author
 // took it away) or grey
 const PILL: Partial<Record<Finding, { text: string; red?: boolean }>> = {
-    suspended: { text: 'Account suspended', red: true },
     hidden: { text: "Hidden by the post's author", red: true },
     hidden_by_first: { text: "Hidden by the first post's author", red: true },
     not_listed: { text: 'Not in the list now' },
@@ -129,6 +127,7 @@ const PILL: Partial<Record<Finding, { text: string; red?: boolean }>> = {
 // The one line for a finding that shows no words
 const LINE: Partial<Record<Finding, string>> = {
     gone: "isn't on X for you now.",
+    suspended: 'is from an account X suspended.',
     muted: 'is from an account you mute.',
     blocked: 'is from an account you block.',
     blocked_by: 'is from an account that blocks you.',
@@ -140,6 +139,7 @@ const LINE: Partial<Record<Finding, string>> = {
 // Why a check stopped before its end
 const STOPS: Record<string, string> = {
     read_limit: 'Twisitter keeps under a set number of reads per 15 minutes, so it stopped there. Check again later for the rest.',
+    click_limit: 'One click reads only so much, so it stopped there. Check again later for the rest.',
     rate_limited: 'X asked for a pause. Check again later.',
     signed_out: 'X stopped taking your sign-in.',
     stale_client: 'X changed its web app. Reload this page, then check again.',
@@ -260,9 +260,7 @@ export class ArchiveNote {
         }
         const pill = r.finding === 'fold' ? { text: r.section || 'Probable spam' } : PILL[r.finding] || { text: 'Not showing here' }
         const pillEl = element('span', `pill${pill.red ? ' red' : ''}`, pill.text)
-        const line = r.fromCopy
-            ? `Your copy, kept in this browser when you read it ${read}.`
-            : `You read it here ${read}. Shown as X serves it now.`
+        const line = `You read it here ${read}. Shown as X serves it now.`
         return element('div', 'item', this.head(pillEl, element('span', 'which', which)), element('div', 'line', line), ...this.postParts(r.post))
     }
 

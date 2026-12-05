@@ -135,6 +135,23 @@ describe('the store', () => {
         expect((await archiveUsage()).copies).toBe(1)
     })
 
+    it("lets a newer version replace only its own author's copy in the same conversation, and each version once", async () => {
+        const t = Date.now() - HOUR
+        const other = '1900000000000000060'
+        const otherAuthor = '1900000000000000061'
+        await keepCopies([reply(LATE, t, { text: 'kept' })], F, me.userId)
+        // a page's version lists are its word: one from another conversation,
+        // or by another author, that names LATE replaces nothing
+        await keepCopies([{ ...record(other, { replyTo: R1, conv: R1, edits: [LATE, other] }), role: 'reply', seen: t + MINUTE }], R1, me.userId)
+        await keepCopies([reply(otherAuthor, t + MINUTE, { user: '200000077', handle: 'other', edits: [LATE, otherAuthor] })], F, me.userId)
+        expect((await copiesOnPage(F)).map(c => c.id).sort()).toEqual([LATE, otherAuthor])
+        // a version named twice comes off the totals once
+        await keepCopies([reply(LATE2, t + 2 * MINUTE, { edits: [LATE, LATE, LATE2] })], F, me.userId)
+        const copies = [...(await copiesOnPage(F)), ...(await copiesOnPage(R1))]
+        expect(copies.map(c => c.id).sort()).toEqual([LATE2, other, otherAuthor].sort())
+        expect(await archiveUsage()).toEqual({ copies: 3, bytes: copies.reduce((n, c) => n + c.bytes, 0) })
+    })
+
     it('keeps a dropped post out unless it was read after the drop', async () => {
         const t = Date.now() - HOUR
         await keepCopies([reply(LATE, t)], F, me.userId)
@@ -223,6 +240,15 @@ describe('what an x.com tab may send', () => {
         expect(await keep(copies)).toEqual({ ok: false })
         expect(await send({ action: 'archive-state' }, fromTab(urlOf(F), { incognito: true }))).toEqual({ on: false })
         expect(await archiveUsage()).toEqual({ copies: 0, bytes: 0 })
+    })
+
+    it("goes by the tab's address, which follows X's moves between pages, not the one its page loaded at", async () => {
+        turnOn()
+        const copies = [reply(LATE, Date.now())]
+        // loaded on the post, then moved home without a load
+        expect(await keep(copies, {}, fromTab(urlOf(F), { url: 'https://x.com/home' }))).toEqual({ ok: false })
+        // loaded at home, then moved to the post
+        expect(await keep(copies, {}, fromTab('https://x.com/home', { url: urlOf(F) }))).toEqual({ ok: true, kept: 1 })
     })
 
     it("takes a page's last keeps for a minute after it moved on to another post", async () => {
@@ -327,6 +353,48 @@ describe('"Check them" in the background', () => {
         // the log has the reads' hourly count and nothing of what was read
         const log = (await getLogLines()).join('\n')
         expect(log).not.toMatch(/1900000000000000050|1000000000000000011|writer|served now|kept words/)
+    })
+
+    it('says a post is from an account X suspended with none of its words, and keeps its copy', async () => {
+        turnOn()
+        const now = Date.now()
+        await keep([reply(LATE, now, { text: 'kept words' })])
+        browser.answer({ ...listToEnd, [`user TweetDetail:${LATE}:`]: ok(detailAnswer(tweetEntry({ __typename: 'TweetUnavailable', reason: 'Suspended' }, LATE))) })
+        const r = await check()
+        expect(r.results).toEqual([{ role: 'reply', finding: 'suspended', readAt: now }])
+        expect(JSON.stringify(r)).not.toContain('kept words')
+        expect((await copiesOnPage(F)).map(c => c.id)).toEqual([LATE])
+    })
+
+    it("checks the posts it hasn't reached first, so Check again gets to the rest, then goes around", async () => {
+        turnOn()
+        const now = Date.now()
+        // a post of its own, out of the other tests' checks
+        const P = '1900000000000000500'
+        const ids = Array.from({ length: 12 }, (_, i) => String(1900000000000000501n + BigInt(i)))
+        const sender = fromTab(urlOf(P))
+        expect(await keep(ids.map(id => reply(id, now, { replyTo: P, conv: P })), { post: P, conversationId: P }, sender)).toEqual({ ok: true, kept: 12 })
+        const routes: Record<string, any> = {
+            [`user TweetDetail:${P}:`]: ok(detailAnswer(tweetEntry(xTweet(P, { conv: P })))),
+            [`user ModeratedTimeline:${P}:`]: ok(fixture('hidden_empty')),
+        }
+        for (const id of ids) routes[`user TweetDetail:${id}:`] = ok(detailAnswer(tweetEntry(xTweet(P, { conv: P })), tweetEntry(xTweet(id, { replyTo: P, conv: P }))))
+        browser.answer(routes)
+        // the posts each click opened, in order
+        const opened = () => browser.fetched.filter(k => ids.some(id => k === `user TweetDetail:${id}:`)).map(k => k.split(':')[1])
+        const click = async () => {
+            const before = opened().length
+            const r = await send({ action: 'archive-check', post: P, showing: [P] }, sender)
+            expect(r).toMatchObject({ ok: true, more: 2 })
+            expect(r.results.every((x: any) => x.finding === 'not_listed')).toBe(true)
+            return opened().slice(before)
+        }
+        const newestFirst = [...ids].reverse()
+        expect(await click()).toEqual(newestFirst.slice(0, 10))
+        // the two the first click didn't reach, then the newest of the rest
+        expect(await click()).toEqual([...newestFirst.slice(10), ...newestFirst.slice(0, 8)])
+        // every post reached: around again
+        expect(await click()).toEqual(newestFirst.slice(0, 10))
     })
 
     it('refuses while another check runs, past the read budget, or when X is refusing the user', async () => {

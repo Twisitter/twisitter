@@ -24,6 +24,9 @@ export interface XTweet {
     repostCount?: number
     // the stand-in's words, or X's reason
     note?: string
+    // an entry with a record Twisitter can't read (a shape X hasn't sent
+    // before), not an entry with none
+    unreadable?: boolean
     // X sent it wrapped in visibility results (limited actions, a warning)
     limited?: boolean
     // its author's has_graduated_access, from the user record X sends with
@@ -159,10 +162,11 @@ export function parseTimeline(json: any): TimelinePage {
         const quality = qualityOf(clientEventInfo)
         const q = quality ? { quality } : {}
         if (type === 'TimelineTweet') {
-            const t = readTweetResult(content.tweet_results?.result)
+            const result = content.tweet_results?.result
+            const t = readTweetResult(result)
             const id = t?.id || idFromEntryId(entryId)
             if (t && id) page.tweets.push({ ...t, id, entryId, section, ...q })
-            else if (id) page.tweets.push({ id, kind: 'unavailable', entryId, section, ...q })
+            else if (id) page.tweets.push({ id, kind: 'unavailable', ...(result && typeof result === 'object' ? { unreadable: true } : {}), entryId, section, ...q })
         } else if (type === 'TimelineTombstone') {
             const id = idFromEntryId(entryId)
             if (id)

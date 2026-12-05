@@ -13,8 +13,8 @@
 //    the conversation's first post's. A reply on neither is in no part of the
 //    list. When the post itself can't be seen, its replies have no list.
 //
-// Text shown comes only from these reads. The one exception is a post from
-// an account X suspended, which shows the user's saved copy.
+// Text shown comes only from these reads, never from a copy: the page sent
+// the copies, and anything in the page can be rewritten.
 
 import type { Role, PostRecord } from './archive-copy'
 import { heldBack, isNewer, postResultIn, postResultsIn, readPost, relationIn, type Relation } from './archive-copy'
@@ -28,9 +28,8 @@ export const MAX_CANDIDATES = 10
 export const MAX_READS_PER_CLICK = 20
 // checks in a row X's answers failed, before the rest wait
 const ERRORS_TO_STOP = 2
-// <post>/hidden: pages read, and the replies one page holds
+// <post>/hidden: pages read
 const HIDDEN_PAGES = 2
-const HIDDEN_PAGE_SIZE = 20
 
 export type Finding =
     // deleted, nothing where it was, private, withheld: no author or text
@@ -41,7 +40,8 @@ export type Finding =
     | 'blocked_by'
     // X marks it withheld in some countries: no words (heldBack)
     | 'withheld'
-    // its author's account is suspended: the saved copy
+    // its author's account is suspended: no words, since they'd come from
+    // the copy the page sent
     | 'suspended'
     // on the post's hidden-replies list
     | 'hidden'
@@ -62,7 +62,7 @@ export type Finding =
     | 'unknown'
 
 // The findings that show the post's words
-export const WITH_TEXT: ReadonlySet<Finding> = new Set(['suspended', 'hidden', 'hidden_by_first', 'fold', 'not_listed', 'not_in_first_pages', 'shows'])
+export const WITH_TEXT: ReadonlySet<Finding> = new Set(['hidden', 'hidden_by_first', 'fold', 'not_listed', 'not_in_first_pages', 'shows'])
 
 export interface ArchiveResult {
     id: string
@@ -72,9 +72,8 @@ export interface ArchiveResult {
     readAt: number
     // X's words for a closed part of the list
     section?: string
-    // what shows: X's post as it answered now, or the saved copy (fromCopy)
+    // what shows: X's post as it answered now
     post?: PostRecord
-    fromCopy?: boolean
     // why the check stopped before it
     stop?: string
 }
@@ -111,12 +110,16 @@ async function openPost(read: Read, id: string): Promise<Opened> {
     // kept from the reader: one without it is something else
     if (!own) return { stop: 'error', detail: "the answer didn't hold the post" }
     if (own.kind !== 'tweet') {
+        // a record in a shape X hasn't sent before says nothing, and its copy
+        // stays
+        if (own.unreadable) return { stop: 'error', detail: "the post's record couldn't be read" }
         const note = own.note || ''
         return {
             gone: true,
             deleted: DELETED.test(note),
-            // nothing where it was: deleted, or kept from all but its author
-            empty: !note,
+            // an entry with no record at all, no notice either: X's answer
+            // for a deleted post
+            empty: own.kind === 'unavailable' && own.note === undefined,
             suspended: own.kind === 'unavailable' ? /^suspended$/i.test(note) : /suspended account/i.test(note),
         }
     }
@@ -128,9 +131,12 @@ async function openPost(read: Read, id: string): Promise<Opened> {
 }
 
 // <post>/hidden as the user sees it, two pages at most as check.ts reads it.
-// `more`: the last page read was full and had a cursor, so the list may go on.
-async function hiddenOn(read: Read, root: string, want: ReadonlySet<string>) {
+// `want` maps each version of a reply to the reply. `more`: a page with a
+// cursor went unread, so the list may go on (X's pages can come short of
+// its end).
+async function hiddenOn(read: Read, root: string, want: ReadonlyMap<string, string>) {
     const found = new Set<string>()
+    const replies = new Set(want.values())
     let cursor: string | undefined
     for (let i = 0; i < HIDDEN_PAGES; i++) {
         const answer = await read('ModeratedTimeline', moderatedVariables(root, cursor))
@@ -140,10 +146,13 @@ async function hiddenOn(read: Read, root: string, want: ReadonlySet<string>) {
             return { found, read: false, more: false }
         }
         const page = parseTimeline(answer.json)
-        for (const t of page.tweets) if (t.kind === 'tweet' && want.has(t.id)) found.add(t.id)
+        for (const t of page.tweets) {
+            const reply = t.kind === 'tweet' ? want.get(t.id) : undefined
+            if (reply) found.add(reply)
+        }
         const next = page.cursors.find(c => c.type === 'Bottom')
-        if (found.size >= want.size || !page.tweets.length || !next) break
-        if (i === HIDDEN_PAGES - 1) return { found, read: true, more: page.tweets.length >= HIDDEN_PAGE_SIZE }
+        if (found.size >= replies.size || !page.tweets.length || !next) break
+        if (i === HIDDEN_PAGES - 1) return { found, read: true, more: true }
         cursor = next.value
     }
     return { found, read: true, more: false }
@@ -173,7 +182,7 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
         const key = `${name}:${JSON.stringify(variables)}`
         const had = answers.get(key)
         if (had) return had
-        const why = (await guard?.()) || (reads >= MAX_READS_PER_CLICK ? 'read_limit' : null)
+        const why = (await guard?.()) || (reads >= MAX_READS_PER_CLICK ? 'click_limit' : null)
         if (why) throw new Stopped(why)
         reads++
         const answer = await readAs(name, variables)
@@ -254,12 +263,12 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
                 continue
             }
             if ('gone' in opened) {
-                // X suspended its account: the saved copy, a private
-                // account's too, though X's notice can't rule out that its
-                // author deleted or edited it first (the user's calls, the
+                // X suspended its account: said so, with no words, since they'd
+                // come from the copy the page sent (the user's call, the
                 // plan's D2)
-                if (opened.suspended) finish(c, 'suspended', { post: c, fromCopy: true })
+                if (opened.suspended) finish(c, 'suspended')
                 else {
+                    // the copy goes only when X says deleted, or holds no record
                     if (opened.deleted || opened.empty) drop.push(c.id)
                     finish(c, 'gone')
                 }
@@ -282,9 +291,11 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
 
         // 3. the hidden-replies lists, as the user sees them
         if (live.length) {
-            const want = new Set(live.map(l => l.post.id))
+            // each reply by any of its versions, the copy's and X's now
+            const want = new Map<string, string>()
+            for (const l of live) for (const v of [l.post.id, ...(l.post.editIds || []), ...versionsOf(l.copy)]) if (!want.has(v)) want.set(v, l.post.id)
             const byPost = await hiddenOn(read, post, want)
-            const rest = new Set([...want].filter(id => !byPost.found.has(id)))
+            const rest = new Map([...want].filter(([, id]) => !byPost.found.has(id)))
             const byFirst = rest.size && rootId && rootId !== post ? await hiddenOn(read, rootId, rest) : NOT_READ
             for (const l of live) {
                 const id = l.post.id
@@ -304,10 +315,14 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
     return { results: candidates.map(c => results.get(c.id)!), drop, reads, ...(stop ? { stop } : {}) }
 }
 
-// The posts a click checks, at most MAX_CANDIDATES: the post itself, the
-// posts above it and those quoted in them, then replies, newest first
-export function pickCandidates(copies: Copy[], post: string): Copy[] {
+// The posts a click checks, at most MAX_CANDIDATES: those a check here hasn't
+// reached lately first (`checked`), so Check again gets to the rest; then
+// the post itself, the posts above it and those quoted in them, then
+// replies, newest first
+export function pickCandidates(copies: Copy[], post: string, checked: ReadonlySet<string> = new Set()): Copy[] {
     const rank: Record<Role, number> = { post: 0, above: 1, quoted: 2, reply: 3, deeper: 4, 'quoted-reply': 5 }
     const roleOf = (c: Copy): Role => c.pages.find(p => p.post === post)?.role || 'reply'
-    return [...copies].sort((a, b) => rank[roleOf(a)] - rank[roleOf(b)] || (isNewer(a.id, b.id) ? -1 : isNewer(b.id, a.id) ? 1 : 0)).slice(0, MAX_CANDIDATES)
+    return [...copies]
+        .sort((a, b) => Number(checked.has(a.id)) - Number(checked.has(b.id)) || rank[roleOf(a)] - rank[roleOf(b)] || (isNewer(a.id, b.id) ? -1 : isNewer(b.id, a.id) ? 1 : 0))
+        .slice(0, MAX_CANDIDATES)
 }

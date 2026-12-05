@@ -19,14 +19,14 @@ const R = {
 const me = { userId: '200000009', screenName: 'you', at: Date.now() }
 const PAGE_URL = `https://x.com/writer/status/${F}`
 
-const tweet = (id, { replyTo, text } = {}) => ({
+const tweet = (id, { replyTo, text, conv = F } = {}) => ({
     __typename: 'Tweet',
     rest_id: id,
     core: { user_results: { result: { __typename: 'User', rest_id: '200000005', core: { screen_name: 'writer', name: 'A Writer' } } } },
     legacy: {
         full_text: text ?? `words of ${id}`,
         created_at: 'Mon Jan 05 12:00:00 +0000 2026',
-        conversation_id_str: F,
+        conversation_id_str: conv,
         ...(replyTo ? { in_reply_to_status_id_str: replyTo } : {}),
         reply_count: 0,
         retweet_count: 0,
@@ -93,6 +93,33 @@ function postPage(shown) {
         })`,
     })
 }
+
+// x.com/home, from where X's web app moves between pages without a load:
+// `go(path, focal, articles)` changes the address, reads the post's answer
+// as the app does (a TweetDetail XHR the page hook sees), then draws its
+// articles. No focal post: the address alone, and an empty page.
+function appPage() {
+    return fakeXPage({
+        head: signedInAs(me.userId, me.screenName),
+        script: `
+        window.go = (path, focal, articles) => new Promise(done => {
+            history.pushState({}, '', path)
+            const draw = () => {
+                document.querySelector('main').innerHTML = articles
+                    .map(a => '<article data-testid="tweet"><div><a href="/' + a.user + '/status/' + a.id + '"><time datetime="2026-01-05T12:00:00.000Z">Jan 5</time></a></div><div><div data-testid="tweetText">' + a.text + '</div></div></article>')
+                    .join('')
+                done()
+            }
+            if (!focal) return draw()
+            const get = new XMLHttpRequest()
+            get.open('GET', '/i/api/graphql/DetailQuery1/TweetDetail?variables=' + encodeURIComponent(JSON.stringify({ focalTweetId: focal, with_rux_injections: false, rankingMode: 'Relevance' })) + '&features=' + encodeURIComponent(JSON.stringify({ a_flag: true })))
+            get.onload = draw
+            get.send()
+        })`,
+    })
+}
+const go = (page, path, focal, articles = []) => page.evaluate(([path, focal, articles]) => window.go(path, focal, articles), [path, focal, articles])
+const articlesOf = (...posts) => posts.map(([id, text]) => ({ user: 'writer', id, text }))
 
 // Routes x.com: F's page (showing `shown`), and X's answers from `table()`.
 // Each read is noted with who made it: the page, or the background.
@@ -172,6 +199,8 @@ async function clickNote(page, label, { trusted = true } = {}) {
     })
 }
 const copiesKept = async worker => (await dev(worker, 'state')).archive?.usage?.copies ?? 0
+// the post pages where the background places x.com's tabs now
+const tabPlaces = async worker => Object.values((await worker.evaluate(() => chrome.storage.session.get('archive_tabs'))).archive_tabs || {}).map(t => t.post).filter(Boolean)
 
 test("off, as it starts: a post's page keeps nothing and shows no note", async ({ context, worker }) => {
     const { first } = answers()
@@ -230,10 +259,11 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     expect(shown).toContain('is still in the list, further down.')
     expect(shown).toContain('Probable spam')
     expect(shown).toContain(`the reply ${R.fold}`)
-    // an account X suspended: the copy kept when it was read
-    expect(shown).toContain('Account suspended')
-    expect(shown).toContain('Your copy, kept in this browser when you read it')
-    expect(shown).toContain(`the reply ${R.suspended}`)
+    // an account X suspended: said, with none of its words, since they'd come
+    // from the copy the page sent
+    expect(shown).toContain('is from an account X suspended.')
+    expect(shown).not.toContain(`the reply ${R.suspended}`)
+    expect(shown).not.toContain('Your copy')
     // other words only from X's answers now, never ids, and none for the deleted or listed ones
     expect(shown).not.toContain(`the reply ${R.gone}`)
     expect(shown).not.toContain(`the reply ${R.listed}`)
@@ -250,6 +280,54 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     ])
     // the deleted reply's copy went; the suspended account's stays
     expect(await copiesKept(worker)).toBe(6)
+})
+
+test("X's moves between pages without a load: each post keeps what was read on it, a quick move too, and a return counts afresh", async ({ context, worker }) => {
+    test.setTimeout(90000)
+    const { first, later } = answers()
+    // another post, in a conversation of its own, and a reply to it
+    const P = '1900000000000000070'
+    const P2 = '1900000000000000071'
+    const view = {
+        shown: [],
+        table: { ...first, [`TweetDetail:${P}:`]: page([single(P, tweet(P, { conv: P, text: 'another post' })), thread(tweet(P2, { replyTo: P, conv: P, text: 'a reply there' }))]) },
+    }
+    const reads = await routeX(context, view)
+    await context.route('https://x.com/home', route => route.fulfill({ status: 200, contentType: 'text/html', body: appPage() }))
+    await dev(worker, 'set-local', { me, archive: { on: true, days: 30, resetAt: 0 } })
+    const tab = await context.newPage()
+    // loaded at x.com/home; every page after is reached without a load
+    await tab.goto('https://x.com/home')
+    await go(tab, `/writer/status/${F}`, F, articlesOf([F, 'the post'], ...Object.values(R).map(id => [id, `the reply ${id}`])))
+    await expect(tab.locator('article')).toHaveCount(7)
+    // on to the next post within the second the keeps wait for
+    await tab.waitForTimeout(300)
+    await go(tab, `/writer/status/${P}`, P, articlesOf([P, 'another post'], [P2, 'a reply there']))
+    await expect(tab.locator('article')).toHaveCount(2)
+    // F's seven went as the tab left it, then P's two
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(9)
+    // the background places the tab by its address now, not the one it loaded at
+    expect(await tabPlaces(worker)).toEqual([P])
+
+    // home, then back to F, where X no longer shows the replies
+    view.table = later
+    await go(tab, '/home', null)
+    await go(tab, `/writer/status/${F}`, F, articlesOf([F, 'the post']))
+    await expect.poll(async () => (await noteNow(tab))?.text || '', { timeout: 15000 }).toContain("6 posts you read here aren't showing now.")
+    expect(await tabPlaces(worker)).toEqual([F])
+    expect(reads.filter(r => r.startsWith('background'))).toEqual([])
+})
+
+test('the posts read go when the tab closes, before the second the keeps wait for', async ({ context, worker }) => {
+    const { first } = answers()
+    await routeX(context, { shown: [F, ...Object.values(R)], table: first })
+    await dev(worker, 'set-local', { me, archive: { on: true, days: 30, resetAt: 0 } })
+    const tab = await context.newPage()
+    await tab.goto(PAGE_URL)
+    await expect(tab.locator('article')).toHaveCount(7)
+    await tab.waitForTimeout(300)
+    await tab.close()
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(7)
 })
 
 test('the popup turns it on, shows what it keeps, and clears it', async ({ context, worker, extensionId }) => {
