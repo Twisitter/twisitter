@@ -1,6 +1,6 @@
 {
   "name": "twisitter",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Tells you when X shows you your replies as normal but hides them from others.",
   "license": "GPL-3.0",
   "private": true,

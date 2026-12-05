@@ -1,8 +1,10 @@
 # Twisitter privacy policy
 
-Last updated 2026-11-16. Twisitter is a browser extension that tells you when X
+Last updated 2026-12-04. Twisitter is a browser extension that tells you when X
 hides your replies from other people, and, when you ask, whether it hides
-another account's. It runs entirely in your browser.
+another account's. If you turn on "Posts you read", it also keeps a private
+copy of the posts you read on X, so it can tell you later which of them a
+thread no longer shows. It runs entirely in your browser.
 
 ## What it reads, and from where
 
@@ -25,10 +27,19 @@ you send one (see "Problem reports" below).
   page, and a reply opened directly. They're read as you, or as your second
   account when you follow, mute or block the account checked. That account's
   Replies tab is read only by X's own page, as you scroll it.
+- **For "Check them"**, the button on Twisitter's note under a post, when
+  "Posts you read" is on and you click it: the replies under that post
+  (including the ones behind "Show probable spam"), its hidden-replies page
+  and that of the post its conversation started from, and each post the note
+  counts, opened directly (its newest version, if it was edited). They're read
+  as you, and only on that click.
 - **On x.com pages:** the replies you post there (from X's own answer to the
   page), the replies on another account's Replies tab that you open, the
-  account the page is signed in as, and the request settings the page uses. On
-  replies that X hides from others, it adds a note.
+  account the page is signed in as, and the request settings the page uses;
+  and, when "Posts you read" is on, the posts a post's page shows you, from
+  X's own answer to that page. It adds a note on replies that X hides from
+  others, and, when "Posts you read" is on, under a post whose page no longer
+  shows some of the posts you read there.
 
 ## What it keeps, and where
 
@@ -58,7 +69,58 @@ Only in your browser's extension storage:
 - a diagnostic log for problem reports, its newest 400 lines: when it checked
   and what the checks came to, how X answered its reads, and when a sign-in,
   an account check or an account's trouble began or ended. It has post ids,
-  but no account's name or id, no cookies, and nothing your posts say.
+  but no account's name or id, no cookies, and nothing your posts say;
+- if you turn on "Posts you read", its copies of the posts you read (see the
+  next section), its settings, and how much it kept today; and, while it's on,
+  which post each x.com tab is on and the posts whose notes it counted, to
+  hold those to 200 an hour. The tabs' posts and the counted ones go when you
+  turn it off or the browser restarts.
+
+## Posts you read (only if you turn it on)
+
+"Posts you read", in Twisitter's popup, is off until you turn it on. While
+it's on:
+
+- **What it keeps:** a copy of each post you read on a post's own page on
+  x.com (an address with /status/ in it): that post, the posts above it, the
+  replies under it, and the posts quoted in them, each once it shows on your
+  screen. It keeps none of your own posts, nothing from a private window or a
+  Firefox container, nothing while a page is signed in to any account but
+  yours or while your second account signs in, and nothing from the home
+  timeline, profiles, search, lists, notifications or messages.
+- **What a copy holds:** the post's words; who posted it (the account's id,
+  handle and display name), and whether that account was private and whether
+  you followed it when you read it; the post's id and the ids of its
+  conversation, of the post it answers, of its other versions if it was
+  edited, and of the post it quotes, with that post's author's handle; its
+  counts (replies, reposts, quotes, likes, bookmarks and views) and when it
+  was posted; how many photos, videos and GIFs it had and whether it had a
+  poll, but never the pictures or videos themselves, their addresses, or
+  anyone's profile picture; and when you first and last saw it, your account's
+  id, and the post pages you read it on (up to 20).
+- **Where:** in the extension's own database in this browser (IndexedDB), not
+  in x.com's storage. Copies never leave your browser. A problem report says
+  only whether "Posts you read" is on.
+- **What it shows:** back on a post's page, a note under the post counts the
+  posts you read there that the page doesn't show now. It shows nothing more
+  until you click "Check them", which reads as you (see "What it reads"
+  above) and shows what X says about each: hidden by the post's author,
+  behind "Show probable spam", no longer in the list, or not on X for you at
+  all. A post still on X shows as X serves it in that check. Nothing a check
+  finds is stored.
+- **How long:** a copy goes once you haven't seen it for the days you choose,
+  7, 30 or 90 (30 at first). Past 250 MB, the copies you saw longest ago go
+  first. When "Check them" finds a post deleted, or nothing where it was, its
+  copy goes, and its id alone is kept for 90 days, so that a copy read before
+  then can't come back.
+- **Who can see it:** it's a history of what you read on X, kept in this
+  browser profile. Anyone who can use this profile can learn from it what you
+  read: the notes on X's pages count the posts you read, and the browser's
+  developer tools show the copies.
+- **Clearing it:** "Clear saved copies" deletes every copy at once. Clearing
+  the browser's history doesn't remove them, and a nearly full disk may make
+  the browser remove them. Turning "Posts you read" off keeps no more, and the
+  copies already kept go when their days are up, or when you clear them.
 
 ## Your second account's login
 
@@ -110,6 +172,9 @@ reports you send.
   progress after 30 days, and what a tab scrolled after six hours, when you
   close the tab, or when the browser restarts. Twisitter clears these at
   least hourly while it runs.
+- **Clear saved copies**, under "Posts you read" in the popup, deletes every
+  copy of a post you read. Copies also go on their own, once you haven't seen
+  them for the days you chose.
 - **A private report** you sent: send another one asking for it to be deleted,
   and say when you sent it.
 - **Uninstalling** Twisitter deletes everything it kept, the diagnostic log

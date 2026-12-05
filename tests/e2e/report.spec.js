@@ -29,7 +29,9 @@ test('the popup’s Report a problem opens the form with the details, and they n
     expect(d.b).toMatch(/Chrome \d+/)
     expect(d.s).toContain('Your account: last noted on x.com')
     expect(d.s).toContain('Second account: connected')
-    expect(d.l).toContain('installed 0.0.1')
+    // the planted line, or the extension's own install line, which can land
+    // after the plant and replace it
+    expect(d.l).toMatch(/installed \d+\.\d+\.\d+/)
     const all = JSON.stringify(d)
     for (const secret of [me.screenName, me.userId, second.screenName, second.userId, second.token]) expect(all).not.toContain(secret)
     expect(all).not.toContain('@')
