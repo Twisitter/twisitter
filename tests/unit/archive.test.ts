@@ -365,6 +365,8 @@ describe('"Check them" (runArchiveCheck)', () => {
             const run = await runArchiveCheck({ read: viewer.read, post: F, rootId: F, candidates: [replyCopy()] })
             expect(run.results[0].finding, String(size)).toBe('unknown')
             expect(run.results[0].post).toBeUndefined()
+            // it got to the reply, though it couldn't say
+            expect(run.checked).toEqual([LATE])
             expect(viewer.calls).toContain(`ModeratedTimeline:${F}:hidden-2`)
             expect(viewer.calls).not.toContain(`ModeratedTimeline:${F}:hidden-3`)
         }
@@ -450,8 +452,9 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.results.map(r => r.finding)).toEqual(['unknown', 'unknown'])
         expect(run.results[0].stop).toBe("the post's record couldn't be read")
         expect(run.drop).toEqual([])
-        // two in a row: the rest wait
+        // two in a row: the rest wait, the second among them
         expect(run.stop).toBe('failing')
+        expect(run.checked).toEqual([LATE])
     })
 
     it('shows no words of a post X marks as withheld, on its own page or behind a button', async () => {
@@ -543,6 +546,7 @@ describe('"Check them" (runArchiveCheck)', () => {
         expect(run.stop).toBe('rate_limited')
         expect(run.results.map(r => r.finding)).toEqual(['unknown', 'unknown'])
         expect(run.results.every(r => r.stop === 'rate_limited' && !r.post)).toBe(true)
+        expect(run.checked).toEqual([])
         expect(viewer.calls).toHaveLength(1)
     })
 
@@ -572,6 +576,8 @@ describe('"Check them" (runArchiveCheck)', () => {
         const run = await runArchiveCheck({ read: viewer.read, post: F, candidates: [replyCopy(), replyCopy(LATE2), replyCopy(R1)] })
         expect(run.stop).toBe('failing')
         expect(run.results.map(r => r.finding)).toEqual(['unknown', 'unknown', 'listed'])
+        // the first failure's post counts as checked, not the second's, which stopped the click
+        expect(new Set(run.checked)).toEqual(new Set([R1, LATE]))
     })
 
     it('picks the post and those above it first, then replies newest first, ten at most', () => {

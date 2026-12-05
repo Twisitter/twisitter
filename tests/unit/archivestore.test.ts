@@ -442,6 +442,117 @@ describe('"Check them" in the background', () => {
         expect(r.results.every((x: any) => x.finding === 'unknown' && !x.post)).toBe(true)
         expect(browser.fetched).toHaveLength(1)
     })
+
+    // the post pages these use are their own, out of the other tests' checks
+    const listOf = (post: string) => ok(detailAnswer(tweetEntry(xTweet(post, { conv: post }))))
+    // X serves it as a reply elsewhere: it shows on its own page
+    const showsElsewhere = (id: string, post: string) => ok(detailAnswer(tweetEntry(xTweet(id, { replyTo: R1, conv: post }))))
+    const keepOn = (post: string, ids: string[]) => keep(ids.map(id => reply(id, Date.now(), { replyTo: post, conv: post })), { post, conversationId: post }, fromTab(urlOf(post)))
+    const checkOn = (post: string) => send({ action: 'archive-check', post, showing: [post] }, fromTab(urlOf(post)))
+    const openedOf = (ids: string[]) => () => browser.fetched.filter(k => ids.some(id => k === `user TweetDetail:${id}:`)).map(k => k.split(':')[1])
+
+    it("remembers the posts a check couldn't say about too, so two records it can't read don't stop every click", async () => {
+        turnOn()
+        const P = '1900000000000000550'
+        const [Y, X2, X1] = ['1900000000000000551', '1900000000000000552', '1900000000000000553']
+        expect(await keepOn(P, [Y, X2, X1])).toEqual({ ok: true, kept: 3 })
+        const unreadable = (id: string) => ok(detailAnswer(tweetEntry({ __typename: 'TweetInSomeNewShape' }, id)))
+        browser.answer({
+            [`user TweetDetail:${P}:`]: listOf(P),
+            [`user TweetDetail:${X1}:`]: unreadable(X1),
+            [`user TweetDetail:${X2}:`]: unreadable(X2),
+            [`user TweetDetail:${Y}:`]: showsElsewhere(Y, P),
+        })
+        const opened = openedOf([Y, X2, X1])
+        expect((await checkOn(P)).stop).toBe('failing')
+        expect(opened()).toEqual([X1, X2])
+        // the one the stop left first, then the one past it, then the one that couldn't say
+        const again = await checkOn(P)
+        expect(opened().slice(2)).toEqual([X2, Y, X1])
+        expect(again.results.map((r: any) => r.finding)).toEqual(['unknown', 'shows', 'unknown'])
+        expect(again.stop).toBeUndefined()
+    })
+
+    it('forgets what a check reached when the archive is turned off while it runs', async () => {
+        turnOn()
+        const P = '1900000000000000600'
+        const [B, A] = ['1900000000000000601', '1900000000000000602']
+        await keepOn(P, [B, A])
+        let first = true
+        browser.answer({
+            [`user TweetDetail:${P}:`]: listOf(P),
+            // turned off in the popup while A's page is read
+            [`user TweetDetail:${A}:`]: async () => {
+                if (first) {
+                    first = false
+                    await setArchive({ on: false })
+                }
+                return showsElsewhere(A, P)
+            },
+            [`user TweetDetail:${B}:`]: showsElsewhere(B, P),
+        })
+        const opened = openedOf([A, B])
+        expect((await checkOn(P)).stop).toBe('turned_off')
+        expect(opened()).toEqual([A])
+        await settle(setArchive({ on: true }))
+        await checkOn(P)
+        // A wasn't remembered as reached: newest first again
+        expect(opened().slice(1)).toEqual([A, B])
+    })
+
+    it('forgets what a check reached when the copies are cleared while it runs', async () => {
+        turnOn()
+        const P = '1900000000000000650'
+        const [C, B, A] = ['1900000000000000651', '1900000000000000652', '1900000000000000653']
+        await keepOn(P, [B, A])
+        let first = true
+        browser.answer({
+            [`user TweetDetail:${P}:`]: listOf(P),
+            [`user TweetDetail:${A}:`]: async () => {
+                if (first) {
+                    first = false
+                    await clearArchiveNow()
+                }
+                return showsElsewhere(A, P)
+            },
+            [`user TweetDetail:${B}:`]: showsElsewhere(B, P),
+            [`user TweetDetail:${C}:`]: showsElsewhere(C, P),
+        })
+        const opened = openedOf([A, B, C])
+        await checkOn(P)
+        expect(opened()).toEqual([A, B])
+        // read again after the clear, with one more
+        expect(await keepOn(P, [C, B, A])).toEqual({ ok: true, kept: 3 })
+        await checkOn(P)
+        // what the first check reached went with the clear: newest first, not C first
+        expect(opened().slice(2)).toEqual([A, B, C])
+    })
+
+    // last in this block: its 26 paced reads put the reads after it behind
+    it('checks the rest on the next click when the first ten end "unknown" each time', async () => {
+        turnOn()
+        const P = '1900000000000000700'
+        const ids = Array.from({ length: 12 }, (_, i) => String(1900000000000000701n + BigInt(i)))
+        await keepOn(P, ids)
+        // the post's hidden replies run past the two pages a check reads
+        const others = (from: number) => Array.from({ length: 20 }, (_, i) => xTweet(String(1900000000000000800n + BigInt(from + i)), { replyTo: P, conv: P }))
+        const routes: Record<string, any> = {
+            [`user TweetDetail:${P}:`]: listOf(P),
+            [`user ModeratedTimeline:${P}:`]: ok(hiddenAnswer(others(0), 'h2')),
+            [`user ModeratedTimeline:${P}:h2`]: ok(hiddenAnswer(others(20), 'h3')),
+        }
+        for (const id of ids) routes[`user TweetDetail:${id}:`] = ok(detailAnswer(tweetEntry(xTweet(P, { conv: P })), tweetEntry(xTweet(id, { replyTo: P, conv: P }))))
+        browser.answer(routes)
+        const opened = openedOf(ids)
+        const newestFirst = [...ids].reverse()
+        const first = await checkOn(P)
+        expect(first).toMatchObject({ ok: true, more: 2 })
+        expect(first.results.every((r: any) => r.finding === 'unknown')).toBe(true)
+        expect(opened()).toEqual(newestFirst.slice(0, 10))
+        await checkOn(P)
+        // the two left, before the ten that couldn't say
+        expect(opened().slice(10, 12)).toEqual(newestFirst.slice(10))
+    })
 })
 
 describe('the settings', () => {

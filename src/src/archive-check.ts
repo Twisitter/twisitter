@@ -82,6 +82,9 @@ export interface ArchiveCheckRun {
     results: ArchiveResult[]
     // copies to drop: X said deleted, or showed nothing where the post was
     drop: string[]
+    // the posts the check got to, "unknown" ones included: not those a stop
+    // left unread
+    checked: string[]
     reads: number
     stop?: string
 }
@@ -311,8 +314,9 @@ export async function runArchiveCheck({ read: readAs, post, rootId, candidates, 
         if (!(e instanceof Stopped)) throw e
         stop = e.why
     }
+    const checked = [...results.keys()]
     for (const c of candidates) if (!results.has(c.id)) results.set(c.id, { id: c.id, role: roleOf(c), finding: 'unknown', readAt: c.lastSeen, ...(stop ? { stop } : {}) })
-    return { results: candidates.map(c => results.get(c.id)!), drop, reads, ...(stop ? { stop } : {}) }
+    return { results: candidates.map(c => results.get(c.id)!), drop, checked, reads, ...(stop ? { stop } : {}) }
 }
 
 // The posts a click checks, at most MAX_CANDIDATES: those a check here hasn't

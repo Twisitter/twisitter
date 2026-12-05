@@ -424,12 +424,12 @@ async function onCheck(msg: any, sender: chrome.runtime.MessageSender) {
             progress: (done, total) => void api.tabs.sendMessage(who.tabId, { action: 'archive-progress', post: who.post, done, total })?.catch?.(() => {}),
         })
         if (run.drop.length) await inTurn(() => dropCopies(run.drop, Date.now()))
-        await noteReached(
-            who.post,
-            run.results.filter(r => r.finding !== 'unknown').map(r => r.id),
-            around,
-            Date.now(),
-        )
+        // every post it got to, those it couldn't say about included, so a
+        // post that ends "unknown" each time can't hold the others back. Not
+        // when the archive was turned off or cleared meanwhile: what checks
+        // reached went then.
+        const after = await archiveSettings()
+        if (after.on && after.resetAt === settings.resetAt) await noteReached(who.post, run.checked, around, Date.now())
         return { ok: true, results: run.results.map(resultView), more: missing.length - candidates.length, ...(run.stop ? { stop: run.stop } : {}) }
     } finally {
         releaseCheck('archive')
