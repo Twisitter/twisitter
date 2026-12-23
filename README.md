@@ -221,9 +221,12 @@ source. After that, these upload new versions:
 
 ```bash
 yarn publish:all        # Chrome, then Firefox
+yarn publish:dry        # rehearse that: all of it but the uploads
 yarn publish:chrome     # one store
 yarn publish:firefox
 yarn publish:firefox:text   # Firefox's description only, no new version
+yarn publish:login      # sign in, once, to the Chrome that fills in the dashboard
+yarn publish:forms      # compare the dashboard with the files (--save fills it in)
 yarn publish:release    # the version's GitHub release (publish:all runs it last)
 yarn publish:log        # what went to which store, when, and what failed
 yarn refresh:chrome     # mint a new Chrome refresh token into .env
@@ -238,12 +241,16 @@ Each publish:
 - stops before anything runs when VERSION HISTORY has no entry for the
   manifest's version, the extension's files have uncommitted changes, or Node
   isn't the version `.nvmrc` names (Mozilla's reviewers rebuild with it);
+- makes sure the logins it needs still work, and in a terminal offers to renew
+  one that ran out;
 - runs `yarn preflight` (a rerun skips it once it has passed for this code),
   then `yarn install --immutable` and a fresh production build for each store,
   without `DIST_DIR`, and stops if a file changes while it builds;
-- for Chrome, uploads `chrome.zip`, then waits while you paste the description
-  into the dashboard and fill the Privacy tab for any new permission (the API
-  can set neither), then submits;
+- for Chrome, uploads `chrome.zip`, puts the description and the privacy answers
+  in the dashboard (the API can set neither), checks that Google kept them, then
+  submits. It fills them in with the Chrome you signed in to with
+  `yarn publish:login`. Without that, it waits while you paste them, or stops
+  before submitting when it isn't run in a terminal;
 - for Firefox, submits `dist-firefox` with `source.zip` (a `git archive` of
   the commit built) through `web-ext`, then sets the description;
 - records each store that took the version in `.publish-status.json`
