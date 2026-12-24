@@ -11,7 +11,7 @@ X can file a reply under "Show probable spam", leave it out of the reply list al
 - Everything stays in your browser, read through your own sessions from X's own pages. Only a problem report you choose to send leaves it.
 
 VERSION HISTORY:
-2026/12/04 - 0.0.2
+2026/12/24 - 0.0.2
 Optional: see which replies you read a thread no longer shows, and why.
 2026/11/16 - 0.0.1
 First prototype: catches X hiding your replies, and checks other accounts' replies on request.
