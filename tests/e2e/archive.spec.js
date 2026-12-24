@@ -70,16 +70,22 @@ function answers() {
     return { first, later }
 }
 
-// F's page, as X's web app loads it: the answer first, then the articles
+// F's page, as X's web app loads it: the answer first, then the articles.
+// `more(cursor)` asks for more of the list, as the app does on a scroll.
 function postPage(shown) {
     const articles = shown.map(id => ({ user: 'writer', id, text: id === F ? 'the post' : `the reply ${id}` }))
     return fakeXPage({
         head: signedInAs(me.userId, me.screenName),
         script: `
-        addEventListener('load', () => {
+        const detail = (more, onload) => {
             const get = new XMLHttpRequest()
-            get.open('GET', '/i/api/graphql/DetailQuery1/TweetDetail?variables=' + encodeURIComponent(JSON.stringify({ focalTweetId: '${F}', with_rux_injections: false, rankingMode: 'Relevance' })) + '&features=' + encodeURIComponent(JSON.stringify({ a_flag: true })))
-            get.onload = () => {
+            get.open('GET', '/i/api/graphql/DetailQuery1/TweetDetail?variables=' + encodeURIComponent(JSON.stringify({ focalTweetId: '${F}', ...more, with_rux_injections: false, rankingMode: 'Relevance' })) + '&features=' + encodeURIComponent(JSON.stringify({ a_flag: true })))
+            get.onload = onload
+            get.send()
+        }
+        window.more = cursor => new Promise(done => detail({ cursor }, () => done()))
+        addEventListener('load', () => {
+            detail({}, () => {
                 document.querySelector('main').innerHTML = ${JSON.stringify(
                     articles
                         .map(
@@ -88,8 +94,7 @@ function postPage(shown) {
                         )
                         .join(''),
                 )}
-            }
-            get.send()
+            })
         })`,
     })
 }
@@ -233,7 +238,7 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     view.shown = [F]
     view.table = later
     await page.goto(PAGE_URL)
-    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 15000 }).toContain("6 posts you read here aren't showing now.")
+    await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 15000 }).toContain("6 posts you read here haven't loaded yet.")
     const note = await noteNow(page)
     expect(note.mode).toBe('closed')
     expect(note.inArticleOf).toBe(F)
@@ -246,28 +251,35 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     await page.evaluate(post => window.postMessage({ source: 'twisitter-page', type: 'archive-check', post }, location.origin), F)
     await page.waitForTimeout(3000)
     expect(reads.filter(r => r.startsWith('background'))).toEqual([])
-    expect((await noteNow(page)).text).toContain("6 posts you read here aren't showing now.")
+    expect((await noteNow(page)).text).toContain("6 posts you read here haven't loaded yet.")
 
     // a person's click: the check, as the user
     await clickNote(page, 'Check them')
     await expect.poll(async () => (await noteNow(page))?.text || '', { timeout: 60000 }).toContain('Hidden by the post')
     const shown = (await noteNow(page)).text
-    expect(shown).toContain('Not in the list now')
-    expect(shown).toContain(`the reply ${R.dropped}`)
-    expect(shown).toContain("isn't on X for you now.")
-    expect(shown).toContain(`the reply ${R.hidden}`)
-    expect(shown).toContain('is still in the list, further down.')
-    expect(shown).toContain('Probable spam')
-    expect(shown).toContain(`the reply ${R.fold}`)
+    // one first line for all of them, then the hidden ones, then the one X
+    // dropped, then a sentence for the rest
+    expect(shown.match(/Twisitter note/g)).toHaveLength(1)
+    const inOrder = [
+        "2 of the 6 posts you read here are hidden now, and 1 isn't in the list.",
+        "Hidden by the post's author",
+        `the reply ${R.hidden}`,
+        'Probable spam',
+        `the reply ${R.fold}`,
+        'Not in the list now',
+        `the reply ${R.dropped}`,
+        "1 is from an account X suspended. 1 isn't on X for you now. The other one is still in the list, further down.",
+    ].map(words => shown.indexOf(words))
+    expect(inOrder).toEqual([...inOrder].sort((a, b) => a - b))
+    expect(inOrder[0]).toBeGreaterThan(-1)
     // an account X suspended: said, with none of its words, since they'd come
     // from the copy the page sent
-    expect(shown).toContain('is from an account X suspended.')
     expect(shown).not.toContain(`the reply ${R.suspended}`)
     expect(shown).not.toContain('Your copy')
     // other words only from X's answers now, never ids, and none for the deleted or listed ones
     expect(shown).not.toContain(`the reply ${R.gone}`)
     expect(shown).not.toContain(`the reply ${R.listed}`)
-    expect(shown).toContain('Shown as X serves it now.')
+    expect(shown).toContain('These are its words on X now.')
     expect(reads.filter(r => r.startsWith('background'))).toEqual([
         `background TweetDetail:${F}:`,
         `background TweetDetail:${F}:c-spam`,
@@ -280,6 +292,44 @@ test('on: keeps what was read, counts what a later visit no longer shows, and "C
     ])
     // the deleted reply's copy went; the suspended account's stays
     expect(await copiesKept(worker)).toBe(6)
+})
+
+test('says a post is missing only once the list has ended, and nothing once all of them load', async ({ context, worker }) => {
+    test.setTimeout(60000)
+    const { first, later } = answers()
+    const view = { shown: [F, ...Object.values(R)], table: first }
+    const reads = await routeX(context, view)
+    await dev(worker, 'set-local', { me, archive: { on: true, days: 30, resetAt: 0 } })
+    const page = await context.newPage()
+    await page.goto(PAGE_URL)
+    await expect.poll(() => copiesKept(worker), { timeout: 15000 }).toBe(7)
+    const words = async () => (await noteNow(page))?.text || ''
+
+    // the first page of a longer list: they may be further down
+    view.shown = [F]
+    view.table = { ...later, [`TweetDetail:${F}:c-more`]: { errors: [{ message: 'Internal error' }], data: {} } }
+    await page.goto(PAGE_URL)
+    await expect.poll(words, { timeout: 15000 }).toContain("6 posts you read here haven't loaded yet.")
+    // X's error isn't the end of the list
+    await page.evaluate(() => window.more('c-more'))
+    await page.waitForTimeout(2000)
+    expect(await words()).toContain("6 posts you read here haven't loaded yet.")
+    // nor is the end of what "Show probable spam" opens; it does show one more
+    await page.evaluate(() => window.more('c-spam'))
+    await expect.poll(words, { timeout: 10000 }).toContain("5 posts you read here haven't loaded yet.")
+    // the list's last page, with one of them on it
+    view.table = later
+    await page.evaluate(() => window.more('c-more'))
+    await expect.poll(words, { timeout: 10000 }).toContain("4 posts you read here aren't in the list now.")
+
+    // nothing hidden: all six load as the page scrolls, and the note goes
+    view.table = { ...later, [`TweetDetail:${F}:c-more`]: { data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries', entries: Object.values(R).map(id => thread(reply(id))) }] } } } }
+    await page.goto(PAGE_URL)
+    await expect.poll(words, { timeout: 15000 }).toContain("6 posts you read here haven't loaded yet.")
+    await page.evaluate(() => window.more('c-more'))
+    await expect.poll(() => noteNow(page), { timeout: 10000 }).toBeNull()
+    // the page asked for all of it: the background read nothing
+    expect(reads.filter(r => r.startsWith('background'))).toEqual([])
 })
 
 test("X's moves between pages without a load: each post keeps what was read on it, a quick move too, and a return counts afresh", async ({ context, worker }) => {
@@ -313,7 +363,7 @@ test("X's moves between pages without a load: each post keeps what was read on i
     view.table = later
     await go(tab, '/home', null)
     await go(tab, `/writer/status/${F}`, F, articlesOf([F, 'the post']))
-    await expect.poll(async () => (await noteNow(tab))?.text || '', { timeout: 15000 }).toContain("6 posts you read here aren't showing now.")
+    await expect.poll(async () => (await noteNow(tab))?.text || '', { timeout: 15000 }).toContain("6 posts you read here haven't loaded yet.")
     expect(await tabPlaces(worker)).toEqual([F])
     expect(reads.filter(r => r.startsWith('background'))).toEqual([])
 })
@@ -351,7 +401,7 @@ test('the popup turns it on, shows what it keeps, and clears it', async ({ conte
     await popup.reload()
     await expect(popup.locator('#archive')).toContainText('7 copies')
     await popup.getByRole('button', { name: 'Clear saved copies' }).click()
-    await expect(popup.locator('#archive')).toContainText('can’t be undone')
+    await expect(popup.locator('#archive')).toContainText("can't be undone")
     await popup.getByRole('button', { name: 'Clear', exact: true }).click()
     await expect.poll(() => copiesKept(worker)).toBe(0)
     expect((await dev(worker, 'state')).archive.on).toBe(true)

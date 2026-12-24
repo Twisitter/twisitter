@@ -30,12 +30,12 @@ test('step 1 opens x.com in a background tab, and ticks off as soon as that page
     const step1 = page.locator('.steps li').nth(0)
     const connect = page.getByRole('button', { name: 'Connect a second account' })
     await expect(connect).toBeDisabled()
-    await expect(page.getByText('Your own X account: not known yet (step 1).')).toBeVisible()
+    await expect(page.getByText('After step 1')).toBeVisible()
     await step1.getByRole('button', { name: 'Open x.com' }).click()
     await expect(step1.getByRole('button', { name: 'Opening x.com…' })).toBeDisabled()
     await loadStepTab(context, worker)
     await expect(step1).toHaveClass(/done/, { timeout: 10000 })
-    await expect(step1).toContainText('Signed in as @author')
+    await expect(step1).toContainText('You are @author')
     await expect(connect).toBeEnabled()
     // x.com opened beside the welcome page, behind it
     const tabs = await worker.evaluate(async () => (await chrome.tabs.query({})).map(t => ({ id: t.id, url: t.url, active: t.active, windowId: t.windowId, opener: t.openerTabId })))
@@ -55,7 +55,7 @@ test('signed out: step 1 asks to sign in on x.com, brings that tab forward, and 
     const step1 = page.locator('.steps li').nth(0)
     await step1.getByRole('button', { name: 'Open x.com' }).click()
     const setup = await loadStepTab(context, worker)
-    await expect(step1).toContainText('You’re not signed in to X in this browser', { timeout: 10000 })
+    await expect(step1).toContainText("You're not signed in to X in this browser", { timeout: 10000 })
 
     await step1.getByRole('button', { name: 'Sign in on x.com' }).click()
     // X's login page, in the same tab, now in front of the welcome page
@@ -92,8 +92,8 @@ test('the toolbar popup offers the same step when it doesn’t know the account'
     // the popup's own size: not a page in a tab
     await page.setViewportSize({ width: 380, height: 600 })
     await page.goto(popupUrl(extensionId))
-    await expect(page.getByText('Twisitter learns your X account from an x.com page. It opens one in a background tab.')).toBeVisible()
+    await expect(page.getByText("Twisitter opens x.com in a background tab and sees who's signed in.")).toBeVisible()
     await page.getByRole('button', { name: 'Open x.com' }).click()
     await loadStepTab(context, worker)
-    await expect(page.getByText('You: @author')).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('You are @author')).toBeVisible({ timeout: 10000 })
 })

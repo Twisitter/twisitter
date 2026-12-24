@@ -13,7 +13,23 @@ const second = {
 }
 const me = { userId: IDS.authorUser, screenName: 'author', at: Date.now() }
 
-// Answers for X's API by operation and focal id, from the recorded fixtures
+// A watched reply whose last check came to `state`, or with none yet
+const watched = (id, state, extra = {}) => ({
+    id,
+    parentId: '1000000000000000099',
+    authorId: IDS.authorUser,
+    screenName: 'author',
+    text: `the reply ${id}`,
+    capturedAt: Date.now() - 86400000,
+    source: 'posted',
+    nextCheckAt: Date.now() + 3600000,
+    checks: state ? 1 : 0,
+    ...(state ? { last: { state, authorSees: state === 'missing' || undefined, reads: 3, detail: '', at: Date.now() - 20000, viewer: '@viewer' } } : {}),
+    ...extra,
+})
+
+// Answers for X's API by operation and focal id, from the recorded fixtures;
+// "user <key>" for one that only the user's own account gets
 async function routeX(context, table, seen = []) {
     await context.route(/^https:\/\/x\.com\/i\/api\/graphql\//, async route => {
         const url = new URL(route.request().url())
@@ -21,8 +37,9 @@ async function routeX(context, table, seen = []) {
         const v = JSON.parse(url.searchParams.get('variables') || '{}')
         const key = `${op}:${v.focalTweetId || v.rootTweetId || v.userId || ''}:${v.cursor || ''}`
         const headers = await route.request().allHeaders()
-        seen.push({ key, marked: url.searchParams.get('tw_as') === TOKEN, cookie: headers.cookie || '', csrf: headers['x-csrf-token'] || '' })
-        const body = table[key]
+        const marked = url.searchParams.get('tw_as') === TOKEN
+        seen.push({ key, marked, cookie: headers.cookie || '', csrf: headers['x-csrf-token'] || '' })
+        const body = (!marked && table[`user ${key}`]) || table[key]
         if (body === undefined) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"errors":[{"message":"no route"}]}' })
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
     })
@@ -45,6 +62,8 @@ test('a check as the second account: a reply listed only for its author shows as
         [`TweetDetail:${IDS.missingParent}:cursor-1`]: fixture('missing_parent_bottom'),
         [`ModeratedTimeline:${IDS.missingParent}:`]: fixture('hidden_empty'),
         [`TweetDetail:${IDS.missingReply}:`]: fixture('missing_reply_direct'),
+        // its author sees it in the list
+        [`user TweetDetail:${IDS.missingParent}:`]: fixture('author_view_parent'),
     })
     await dev(worker, 'set-local', {
         me,
@@ -84,11 +103,16 @@ test('a check as the second account: a reply listed only for its author shows as
         }),
     ])
 
+    // the icon counts it until the popup has shown it
+    const badge = () => worker.evaluate(() => chrome.action.getBadgeText({}))
+    expect(await badge()).toBe('1')
     const page = await context.newPage()
     await page.goto(popupUrl(extensionId))
+    await expect(page.getByRole('heading', { name: 'Your reply is hidden' })).toBeVisible()
     await expect(page.getByText('Missing for others')).toBeVisible()
     await expect(page.getByText(/@viewer doesn't see it under the post at all/)).toBeVisible()
-    await expect(page.getByText('Second account:')).toBeVisible()
+    await expect(page.getByText('You are @author. Checks run as @viewer')).toBeVisible()
+    await expect.poll(badge).toBe('')
 })
 
 test('the page hook catches a posted reply and learns the queryIds the page uses', async ({ context, worker, extensionId }) => {
@@ -130,7 +154,7 @@ test('the page hook catches a posted reply and learns the queryIds the page uses
 
     const popup = await context.newPage()
     await popup.goto(popupUrl(extensionId))
-    await expect(popup.getByText('Waiting for its first check')).toBeVisible()
+    await expect(popup.getByText('1 of your replies is waiting for a second account.')).toBeVisible()
 })
 
 test('the in-page note marks a reply X hides from others', async ({ context, worker }) => {
@@ -209,8 +233,11 @@ test('a message from the page can’t pass itself off as another kind', async ({
 })
 
 const TYPED = 'https://x.com/someone/status/12'
+// the popup's reply-link field shows once both accounts are known
+const bothAccounts = { me, second_account: second }
 
-test('the popup leaves a field alone while someone types in it', async ({ context, extensionId }) => {
+test('the popup leaves a field alone while someone types in it', async ({ context, worker, extensionId }) => {
+    await dev(worker, 'set-local', bothAccounts)
     const page = await context.newPage()
     await page.goto(popupUrl(extensionId))
     // a focus change from here on would mean the field was redrawn under the typing
@@ -227,7 +254,8 @@ test('the popup leaves a field alone while someone types in it', async ({ contex
     }
 })
 
-test('the popup’s fields share one look', async ({ context, extensionId }) => {
+test('the popup’s fields share one look', async ({ context, worker, extensionId }) => {
+    await dev(worker, 'set-local', bothAccounts)
     const page = await context.newPage()
     await page.goto(popupUrl(extensionId))
     const look = field =>
@@ -239,14 +267,15 @@ test('the popup’s fields share one look', async ({ context, extensionId }) => 
 })
 
 test('a field keeps its focus, caret and text when its part of the popup changes', async ({ context, worker, extensionId }) => {
+    await dev(worker, 'set-local', bothAccounts)
     const page = await context.newPage()
     await page.goto(popupUrl(extensionId))
-    // the reply-link field, when a round ends and the line above it changes
+    // the reply-link field, when a check ends and the parts above it change
     const link = page.getByLabel('Link to a reply')
     await link.fill(TYPED)
     await link.press('ArrowLeft')
-    await dev(worker, 'set-local', { last_tick: Date.now() })
-    await expect(page.getByText(/^Last round just now/)).toBeVisible({ timeout: 10000 })
+    await dev(worker, 'set-local', { tracked: { 1: watched('1', 'listed') } })
+    await expect(page.getByText('Last check just now')).toBeVisible({ timeout: 10000 })
     await expect(link).toBeFocused()
     await expect(link).toHaveValue(TYPED)
     expect(await link.evaluate(f => [f.selectionStart, f.selectionEnd])).toEqual([TYPED.length - 1, TYPED.length - 1])
@@ -368,8 +397,8 @@ test('“I’ve signed in” asks first when X’s session cookie isn’t there,
     const popup = await context.newPage()
     await popup.goto(popupUrl(extensionId))
     // no session cookie (as if X had renamed it): the login page must not be lost to an early click
-    await popup.getByRole('button', { name: 'I’ve signed in' }).click()
-    await expect(popup.getByText('Twisitter doesn’t see a finished sign-in yet.')).toBeVisible()
+    await popup.getByRole('button', { name: "I've signed in" }).click()
+    await expect(popup.getByText("Twisitter doesn't see a finished sign-in yet.")).toBeVisible()
     await expect(tab).toHaveURL('https://x.com/i/flow/login')
     // the user's word: X already shows the account
     await popup.getByRole('button', { name: 'Load it anyway' }).click()
@@ -378,16 +407,160 @@ test('“I’ve signed in” asks first when X’s session cookie isn’t there,
     expect((await dev(worker, 'state')).second).toMatchObject({ screenName: 'viewer', userId: IDS.viewerUser })
 })
 
-test('the welcome page explains the three steps and ticks off what’s done', async ({ context, worker, extensionId }) => {
+test('the welcome page explains the two steps and ticks off what’s done', async ({ context, worker, extensionId }) => {
     await dev(worker, 'set-local', { me: { userId: IDS.authorUser, screenName: 'author', at: Date.now() } })
     const page = await context.newPage()
     await page.goto(popupUrl(extensionId) + '#welcome')
     await expect(page.getByRole('heading', { name: 'Welcome to Twisitter' })).toBeVisible()
     const steps = page.locator('.steps li')
-    await expect(steps).toHaveCount(3)
+    await expect(steps).toHaveCount(2)
     await expect(steps.nth(0)).toHaveClass(/done/)
-    await expect(steps.nth(0)).toContainText('Signed in as @author')
+    await expect(steps.nth(0)).toContainText('You are @author')
     await expect(steps.nth(1)).not.toHaveClass(/done/)
     await expect(page.getByRole('button', { name: 'Connect a second account' })).toBeEnabled()
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true })
+})
+
+// --- the popup as people meet it: Chrome cuts it off at 600 px ---
+
+// The popup at a toolbar popup's width, without the parts only a dev build has
+async function toolbarPopup(context, extensionId) {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 380, height: 600 })
+    await page.goto(popupUrl(extensionId))
+    await page.addStyleTag({ content: '[data-part=dev] { display: none }' })
+    await expect(page.locator('footer')).toBeVisible()
+    return page
+}
+const heightOf = page => page.evaluate(() => document.body.scrollHeight)
+const twelve = Object.fromEntries(Array.from({ length: 12 }, (_, i) => String(1900000000000000200 + i * 1000)).map((id, i) => [id, watched(id, i ? 'listed' : 'missing')]))
+
+test('the popup fits: for a new user, and with a hidden reply first and the rest folded', async ({ context, worker, extensionId }) => {
+    let page = await toolbarPopup(context, extensionId)
+    await expect(page.getByRole('heading', { name: 'Two steps to start' })).toBeVisible()
+    // what's missing without a second account, and what works all the same
+    await expect(page.getByText("Without a second account, Twisitter can't tell which of your replies are hidden.")).toBeVisible()
+    expect(await heightOf(page)).toBeLessThanOrEqual(600)
+    await page.close()
+
+    await dev(worker, 'set-local', { ...bothAccounts, tracked: twelve })
+    page = await toolbarPopup(context, extensionId)
+    await expect(page.getByRole('heading', { name: '1 of your 12 replies is hidden' })).toBeVisible()
+    await expect(page.locator('li.reply:visible')).toHaveCount(1)
+    await expect(page.locator('li.reply:visible')).toContainText('Missing for others')
+    expect(await heightOf(page)).toBeLessThanOrEqual(600)
+})
+
+// Every state here fits, and says that checks run by themselves only while they
+// do: with a second account connected whose sign-in X takes, and no sign-in open
+test('whatever state it’s in, the popup fits, and promises checks only while they run', async ({ context, worker, extensionId }) => {
+    const ids = Object.keys(twelve)
+    const some = (...states) => Object.fromEntries(states.map((state, i) => [ids[i], watched(ids[i], state)]))
+    const waiting = some(undefined, undefined)
+    // missing for its author too, which is no finding
+    const same = some('missing')
+    same[ids[0]].last.authorSees = false
+    const now = Date.now()
+    const paused = { state: 'rate_limited', at: now, until: now + 12 * 60000 }
+    const signedOut = { state: 'signed_out', at: now }
+    const connecting = { started: now, main: [], mainUserId: me.userId, tabId: 999999 }
+    const copies = { archive: { on: true, days: 30, resetAt: 0 } }
+    const states = [
+        ['a new user', {}],
+        ['x.com open for step 1', { setup_tab: { tabId: 999999, state: 'opening', at: now } }],
+        ['signed out of x.com at step 1', { setup_tab: { tabId: 999999, state: 'signed_out', at: now } }],
+        ['step 1 done', { me }],
+        ['step 1 done, replies waiting', { me, tracked: waiting }],
+        ['no replies yet', bothAccounts, true],
+        ['replies waiting', { ...bothAccounts, tracked: waiting }, true],
+        ['one hidden', { ...bothAccounts, tracked: twelve }, true],
+        ['one that couldn’t be checked', { ...bothAccounts, tracked: some('unknown') }, true],
+        ['one the same for its author, one waiting', { ...bothAccounts, tracked: { ...waiting, ...same } }, true],
+        ['copies kept', { ...bothAccounts, ...copies, tracked: twelve }, true],
+        ['no replies, the second account paused', { ...bothAccounts, second_status: paused }],
+        ['replies waiting, the second account paused', { ...bothAccounts, second_status: paused, tracked: waiting }],
+        ['one hidden, the second account paused', { ...bothAccounts, second_status: paused, tracked: twelve }],
+        ['no replies, the second account signed out', { ...bothAccounts, second_status: signedOut }],
+        ['replies waiting, the second account signed out', { ...bothAccounts, second_status: signedOut, tracked: waiting }],
+        ['one hidden, the second account signed out', { ...bothAccounts, second_status: signedOut, tracked: twelve }],
+        ['one that couldn’t be checked, the second account signed out', { ...bothAccounts, second_status: signedOut, tracked: some('unknown') }],
+        ['one that couldn’t be checked, the second account disconnected', { me, tracked: some('unknown') }],
+        ['one hidden, the user signed out', { ...bothAccounts, user_status: signedOut, tracked: twelve }, true],
+        ['one hidden, the user paused', { ...bothAccounts, user_status: paused, tracked: twelve }, true],
+        ['a sign-in that failed', { me, connect_result: { ok: false, error: 'same_account', t: now } }],
+        ['no replies, connecting again', { ...bothAccounts, connect_pending: connecting }],
+        ['one hidden, connecting again', { ...bothAccounts, connect_pending: connecting, tracked: twelve }],
+    ]
+    const page = await toolbarPopup(context, extensionId)
+    for (const [name, local, runs = false] of states) {
+        await worker.evaluate(async all => {
+            await chrome.storage.local.clear()
+            await chrome.storage.local.set(all)
+        }, local)
+        await page.reload()
+        await page.addStyleTag({ content: '[data-part=dev] { display: none }' })
+        await expect(page.locator('footer')).toBeVisible()
+        expect([name, (await heightOf(page)) <= 600]).toEqual([name, true])
+        expect([name, await page.getByRole('button', { name: 'Check now' }).count()]).toEqual([name, runs ? 1 : 0])
+        // folded text counts too
+        const text = await page.evaluate(() => document.body.textContent)
+        const promise = text.match(/one every 5 minutes|get their first check|again by itself/)?.[0]
+        if (!runs) expect([name, promise]).toEqual([name, undefined])
+        else if (!/hidden|copies|same/.test(name)) expect([name, !!promise]).toEqual([name, true])
+    }
+})
+
+test('a fold the user opened stays open while the popup redraws', async ({ context, worker, extensionId }) => {
+    await dev(worker, 'set-local', { ...bothAccounts, tracked: twelve })
+    const page = await toolbarPopup(context, extensionId)
+    const rest = page.locator('summary', { hasText: '11 others show normally' })
+    await rest.click()
+    await expect(page.locator('li.reply:visible')).toHaveCount(12)
+    // its part changes: one more is hidden
+    const other = Object.keys(twelve)[5]
+    await dev(worker, 'set-local', { tracked: { ...twelve, [other]: watched(other, 'missing') } })
+    await expect(page.getByRole('heading', { name: '2 of your 12 replies are hidden' })).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('summary', { hasText: '10 others show normally' })).toBeFocused()
+    await expect(page.locator('li.reply:visible')).toHaveCount(12)
+})
+
+test('a link that can’t be checked says why under the box, in words', async ({ context, worker, extensionId }) => {
+    // the user's own reply, watched already, and a post that's no reply
+    await routeX(context, { [`TweetDetail:${IDS.listedParent}:`]: fixture('listed_thread') })
+    await dev(worker, 'set-local', bothAccounts)
+    const page = await toolbarPopup(context, extensionId)
+    const link = page.getByLabel('Link to a reply')
+    const under = page.locator('[data-part=link] .answer')
+    await link.fill('https://x.com/author')
+    await link.press('Enter')
+    await expect(under).toHaveText("That isn't a link to a reply. Open the reply itself, then copy its link.")
+    // what was typed stays, to be fixed
+    await expect(link).toHaveValue('https://x.com/author')
+    await link.fill(`https://x.com/author/status/${IDS.listedParent}`)
+    await link.press('Enter')
+    await expect(under).toHaveText('That link is a post, not a reply. Twisitter checks replies.', { timeout: 10000 })
+})
+
+test('"Check now" says what came of it, and a pause says when it ends instead', async ({ context, worker, extensionId }) => {
+    test.setTimeout(60000)
+    await routeX(context, {
+        [`TweetDetail:${IDS.missingParent}:`]: fixture('missing_parent_page1'),
+        [`TweetDetail:${IDS.missingParent}:cursor-1`]: fixture('missing_parent_bottom'),
+        [`ModeratedTimeline:${IDS.missingParent}:`]: fixture('hidden_empty'),
+        [`TweetDetail:${IDS.missingReply}:`]: fixture('missing_reply_direct'),
+        [`user TweetDetail:${IDS.missingParent}:`]: fixture('author_view_parent'),
+    })
+    await dev(worker, 'set-local', { ...bothAccounts, tracked: { [IDS.missingReply]: watched(IDS.missingReply, 'listed', { parentId: IDS.missingParent, nextCheckAt: 0 }) } })
+    const page = await toolbarPopup(context, extensionId)
+    await expect(page.getByRole('heading', { name: "Your reply isn't hidden" })).toBeVisible()
+    await page.getByRole('button', { name: 'Check now' }).click()
+    await expect(page.locator('.notice', { hasText: "Checked: it's hidden." })).toBeVisible({ timeout: 40000 })
+    await expect(page.getByRole('heading', { name: 'Your reply is hidden' })).toBeVisible()
+
+    const until = Date.now() + 7 * 60000
+    await dev(worker, 'set-local', { second_status: { state: 'rate_limited', at: Date.now(), until } })
+    await page.reload()
+    const clock = await page.evaluate(t => new Date(Math.ceil(t / 60000) * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), until)
+    await expect(page.getByText(`X asked for a pause. Checks go on at about ${clock}, by themselves.`)).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Check/ })).toHaveCount(1) // the link box's, which waits its turn
 })

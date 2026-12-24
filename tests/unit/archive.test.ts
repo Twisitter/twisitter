@@ -21,6 +21,7 @@ import {
 } from '../../src/src/archive-copy'
 import { MAX_CANDIDATES, MAX_READS_PER_CLICK, pickCandidates, runArchiveCheck } from '../../src/src/archive-check'
 import type { Copy } from '../../src/src/archive-store'
+import { countText, othersText, resultsText, type ResultView } from '../../src/src/archive-note'
 import { agoTwo } from '../../src/src/describe'
 import { findInList } from '../../src/src/check'
 import { DAY, MINUTE } from '../../src/src/store'
@@ -105,6 +106,15 @@ describe('what a post page answer holds (readThreadAnswer)', () => {
         ])
         expect(a.posts[0].post.quotedId).toBe('1900000000000000060')
         expect(a.posts[0].post.quotedScreenName).toBe('writer')
+    })
+
+    it("says whether the list goes on: the cursor X's page asks for more with", () => {
+        // X's first page and a later one that adds no post but holds a cursor
+        expect(readThreadAnswer(fixture('listed_thread'), F).next).toBe('cursor-1')
+        expect(readThreadAnswer(fixture('missing_parent_bottom'), IDS.missingParent)).toMatchObject({ next: 'cursor-2', showing: [] })
+        // the end of a list with "Show probable spam" under it: that button's
+        // cursor isn't the list's
+        expect(readThreadAnswer(fixture('spam_parent_bottom'), IDS.missingParent)).not.toHaveProperty('next')
     })
 
     it("counts an edited post's earlier versions as showing", () => {
@@ -591,6 +601,72 @@ describe('"Check them" (runArchiveCheck)', () => {
         const again = pickCandidates([...replies, c('1000000000000000005', 'above'), c(F, 'post'), c('1800000000000000001', 'quoted')], F, reached)
         expect(again.slice(0, 5).map(p => p.id)).toEqual(['1900000000000000304', '1900000000000000303', '1900000000000000302', '1900000000000000301', '1900000000000000300'])
         expect(again.slice(5).map(p => p.id)).toEqual([F, '1000000000000000005', '1800000000000000001', '1900000000000000311', '1900000000000000310'])
+    })
+})
+
+describe("the note's words", () => {
+    it("never says a post is missing while X has more replies to load", () => {
+        expect(countText({ count: 10, replies: 10, list: 'more' })).toBe("10 posts you read here haven't loaded yet.")
+        expect(countText({ count: 1, replies: 1, list: 'more' })).toBe("1 post you read here hasn't loaded yet.")
+        // the list has ended: they aren't in it
+        expect(countText({ count: 3, replies: 3, list: 'ended' })).toBe("3 posts you read here aren't in the list now.")
+        expect(countText({ count: 1, replies: 1, list: 'ended' })).toBe("1 post you read here isn't in the list now.")
+        // the post itself, one above it or a quoted one is in no list, and
+        // isn't waiting to load
+        expect(countText({ count: 1, replies: 0, list: 'more' })).toBe("1 post you read here isn't showing now.")
+        expect(countText({ count: 3, replies: 2, list: 'ended' })).toBe("3 posts you read here aren't showing now.")
+        expect(countText({ count: 11, replies: 10, list: 'more' })).toBe("1 post you read here isn't showing now, and 10 more haven't loaded yet.")
+        expect(countText({ count: 3, replies: 1, list: 'more' })).toBe("2 posts you read here aren't showing now, and 1 more hasn't loaded yet.")
+        // the post is gone, and its list with it
+        expect(countText({ count: 13, replies: 12, list: 'none' })).toBe("13 posts you read here aren't showing now.")
+    })
+
+    // a result as the background sends it: with a post when its words show
+    const post = { name: 'A Writer', screenName: 'writer', text: 'words', counts: {}, createdAt: 0 }
+    const withWords = new Set(['hidden', 'hidden_by_first', 'fold', 'not_listed', 'not_in_first_pages', 'shows'])
+    const found = (...of: Array<[ResultView['finding'], number]>) => of.flatMap(([finding, n]) => Array.from({ length: n }, () => ({ finding, ...(withWords.has(finding) ? { post } : {}) })))
+
+    it('says once, for all of them, what was hidden, and counts the rest', () => {
+        const all = found(['listed', 7], ['suspended', 1], ['gone', 1], ['hidden', 1])
+        expect(resultsText(all)).toBe('1 of the 10 posts you read here is hidden now.')
+        expect(othersText(all)).toBe("1 is from an account X suspended. 1 isn't on X for you now. The other 7 are still in the list, further down.")
+        expect(resultsText(found(['hidden', 1], ['fold', 1], ['hidden_by_first', 1], ['not_listed', 1]))).toBe("3 of the 4 posts you read here are hidden now, and 1 isn't in the list.")
+        expect(othersText(found(['hidden', 1], ['listed', 1]))).toBe('The other one is still in the list, further down.')
+        expect(resultsText(found(['hidden', 2]))).toBe('Both posts you read here are hidden now.')
+        expect(resultsText(found(['fold', 1]))).toBe('The post you read here is hidden now.')
+    })
+
+    it('says so when none was found hidden, and what the posts shown under it are', () => {
+        const none = found(['gone', 2], ['suspended', 1])
+        expect(resultsText(none)).toBe('None of the 3 posts you read here was found hidden by the post\'s author or behind "Show probable spam".')
+        expect(othersText(none)).toBe("1 is from an account X suspended. 2 aren't on X for you now.")
+        expect(resultsText(found(['gone', 1], ['listed', 1]))).toMatch(/^Neither of the posts you read here was found hidden/)
+        expect(resultsText(found(['not_listed', 2], ['listed', 3]))).toBe("2 of the 5 posts you read here aren't in the list now.")
+        expect(resultsText(found(['shows', 1], ['gone', 1], ['listed', 5]))).toBe('1 of the 7 posts you read here shows on its own page.')
+        // with posts left for the next click, it counts those checked
+        expect(resultsText(found(['listed', 9], ['gone', 1]), 3)).toMatch(/^None of the 10 posts checked was found hidden/)
+        expect(resultsText(found(['hidden', 1], ['listed', 9]), 3)).toBe('1 of the 10 posts checked is hidden now.')
+    })
+
+    it('says it once when they all came to the same, one post or several', () => {
+        const lines: Array<[ResultView['finding'], string, string]> = [
+            ['gone', "The post you read here isn't on X for you now.", 'None of the 3 posts you read here is on X for you now.'],
+            ['unknown', "The post you read here couldn't be checked this time.", 'None of the 3 posts you read here could be checked this time.'],
+            ['not_listed', "The post you read here isn't in the list now.", 'None of the 3 posts you read here is in the list now.'],
+            ['not_in_first_pages', "The post you read here isn't in the first pages X lists.", 'None of the 3 posts you read here is in the first pages X lists.'],
+            ['listed', 'The post you read here is still in the list, further down.', 'All 3 posts you read here are still in the list, further down.'],
+            ['suspended', 'The post you read here is from an account X suspended.', 'All 3 posts you read here are from accounts X suspended.'],
+            ['muted', 'The post you read here is from an account you mute.', 'All 3 posts you read here are from accounts you mute.'],
+            ['blocked', 'The post you read here is from an account you block.', 'All 3 posts you read here are from accounts you block.'],
+            ['blocked_by', 'The post you read here is from an account that blocks you.', 'All 3 posts you read here are from accounts that block you.'],
+            ['withheld', "The post you read here is withheld in some countries, so it isn't shown here.", "All 3 posts you read here are withheld in some countries, so they aren't shown here."],
+            ['shows', 'The post you read here shows on its own page.', 'All 3 posts you read here show on their own pages.'],
+        ]
+        for (const [finding, one, three] of lines) {
+            expect(resultsText(found([finding, 1]))).toBe(one)
+            expect(resultsText(found([finding, 3]))).toBe(three)
+            expect(othersText(found([finding, 3]))).toBe('')
+        }
     })
 })
 

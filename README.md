@@ -64,6 +64,10 @@ signed-in account's `has_graduated_access`, the popup says when X was holding
 the second account back as it signed in: what it sees may then differ from
 what most people see.
 
+The popup puts the hidden replies first, each with one sentence on what others
+see, and the rest of this under "How it was checked". The number on the icon
+counts the replies found hidden since the popup was last open.
+
 It doesn't look at reach in other people's feeds: there's nothing to compare
 that against.
 
@@ -102,11 +106,14 @@ watches those), private windows and Firefox containers, pages signed in to
 another account, and anything while a second account signs in.
 
 Back on a post's page, a note under the post counts the posts the user read
-there that the page doesn't show now: direct replies it hasn't loaded, and the
-post, the posts above it and their quotes where X shows a notice or nothing.
-The page reports what it shows, which a page script could fake, so the count
-only decides whether the note appears; it never puts text on screen. In long
-threads it often counts replies the page simply hasn't loaded yet.
+there that aren't on the page now: direct replies, and the post, the posts
+above it and their quotes where X shows a notice or nothing. X loads a long
+list page by page, so while there's more to load the note says only that the
+replies "haven't loaded yet". Once X's page has asked for all of it (the last
+answer adds nothing), it says they "aren't in the list now", and when they
+have all loaded it goes. Another reply order is a list of its own. The page reports what it shows, which a page script
+could fake, so the count only decides whether the note appears and what it
+counts; it never puts a post's text on screen.
 
 "Check them", a person's click in the note, reads as the user
 (`src/src/archive-check.ts`): at most 10 posts and 20 reads a click, one check
@@ -128,13 +135,15 @@ post reached in the last hour go last, so "Check again" gets to the others.
    pages X lists" when the list was cut short. A hidden list that goes on past
    the pages read says nothing.
 
-A post still on X shows as X serves it in that check, never from the copy: the
-page sent the copies, and a script in the page could have changed them. So a
-post from an account X suspended shows no words. What a check finds isn't
-kept, apart from the ids of the posts X says are deleted (90 days, so a late
-keep can't bring one back) and, for an hour, which posts it reached. A copy
-goes once unseen for 7, 30 or 90 days (the user's choice), past 250 MB oldest
-first, or at "Clear saved copies".
+The results come as one note: the hidden posts first, then the others with
+words, then a sentence that counts the rest. A post still on X shows as X
+serves it in that check, never from the copy: the page sent the copies, and a
+script in the page could have changed them. So a post from an account X
+suspended shows no words. What a check finds isn't kept, apart from the ids of
+the posts X says are deleted (90 days, so a late keep can't bring one back)
+and, for an hour, which posts it reached. A copy goes once unseen for 7, 30 or
+90 days (the user's choice), past 250 MB oldest first, or at "Clear saved
+copies".
 
 ## Reporting a problem
 
@@ -199,13 +208,15 @@ them. Firefox 115 to 139 have no such setting, so the details go.
   hour, six hours, a day, three days, a week, two weeks and a month. A check
   that stops early (X asks for a pause, an error) tries again in a quarter
   hour, then half as often each time, and leaves the last answer standing
-  meanwhile. Reads as the user wait while a second account signs in. One reply
-  per five-minute round; reads go one at a time, 2.5 s apart, at most 60 per 15
-  minutes per account (X allows 300 `TweetDetail` reads per 15 minutes). The
-  Replies tab adds replies from the last 30 days; older ones come in by link.
-  An account check stops before it would pass 60 reads per 15 minutes as the
-  user, or 30 as the second account, which leaves the rounds the rest. So does
-  "Check them", which also won't start with fewer than 20 left.
+  meanwhile. A reply that was missing for its author too waits while the
+  author's view can't be read. Reads as the user wait while a second account
+  signs in. One reply per five-minute round; reads go one at a time, 2.5 s
+  apart, at most 60 per 15 minutes per account (X allows 300 `TweetDetail`
+  reads per 15 minutes). The Replies tab adds replies from the last 30 days;
+  older ones come in by link. An account check stops before it would pass 60
+  reads per 15 minutes as the user, or 30 as the second account, which leaves
+  the rounds the rest. So does "Check them", which also won't start with fewer
+  than 20 left.
 - **Learning X's client.** X changes GraphQL queryIds and feature flags with
   each web client. The page hook sends the ones the page uses; the defaults in
   `src/src/x-api.ts` are from 2026-11-14.

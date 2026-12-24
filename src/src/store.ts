@@ -65,6 +65,9 @@ export interface Tracked {
     stops?: number
     // checks that said something, oldest first (withCheck)
     history?: HistoryEntry[]
+    // the user has opened the popup since it was found hidden, so the icon's
+    // number leaves it out (monitor.ts, updateBadge)
+    seen?: boolean
 }
 
 export interface Me {

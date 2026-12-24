@@ -13,10 +13,10 @@ export const STATE_LABEL: Record<ReplyState, string> = {
     deleted: 'Deleted',
     unavailable: 'Unavailable to others',
     parent_unavailable: "Post can't be seen",
-    unknown: 'Not checked yet',
+    unknown: "Couldn't tell",
 }
 
-const showButton = (section?: string) => `Show ${(section || 'Probable spam').toLowerCase()}`
+export const showButton = (section?: string) => `Show ${(section || 'Probable spam').toLowerCase()}`
 export const stateLabel = (state: ReplyState, section?: string): string =>
     state === 'probable_spam' ? `Behind "${showButton(section)}"` : STATE_LABEL[state]
 
@@ -93,15 +93,17 @@ export function explainOther(
 // is worded as watched, not theirs: nobody read its writer's view, so nothing
 // is said about what they see. `me` is the user's id, when known.
 export function notification(
-    items: Array<{ text?: string; authorId?: string; screenName?: string; last?: { state: ReplyState; section?: string } }>,
+    items: Array<{ text?: string; authorId?: string; screenName?: string; last?: { state: ReplyState; section?: string; authorSees?: boolean } }>,
     me?: string,
 ): { title: string; message: string } | null {
     if (!items.length) return null
     const mine = (t: { authorId?: string }) => !!me && t.authorId === me
+    // several can be hidden by X and by a post's author, so the title names neither
     if (items.length > 1)
-        return items.every(mine)
-            ? { title: `X is hiding ${items.length} of your replies`, message: 'X hides them from others without telling you. Open Twisitter to see them.' }
-            : { title: `X is hiding ${items.length} replies you watch`, message: 'X hides them from others. Open Twisitter to see them.' }
+        return {
+            title: items.every(mine) ? `${items.length} of your replies are hidden from others` : `${items.length} replies you watch are hidden from others`,
+            message: 'Open Twisitter to see who hid each one.',
+        }
     const { text, last } = items[0]
     const reply = `"${(text || '').slice(0, 80)}"`
     if (!mine(items[0])) {
@@ -115,21 +117,25 @@ export function notification(
             case 'unavailable':
                 return { title, message: `Others get "This Post is unavailable" instead of ${watched}.` }
             case 'hidden_by_author':
-                return { title, message: `The post's author hid ${watched}. Others find it only on the post's hidden-replies page.` }
+                return { title: "The post's author hid a reply you watch", message: `Others find ${watched} only on the post's hidden-replies page.` }
             default:
                 return { title, message: `X hides ${watched} from others.` }
         }
     }
     const title = 'X is hiding one of your replies'
+    // that it shows for the user is said only when their own view was read
+    const shows = last?.authorSees === true
     switch (last?.state) {
-        case 'probable_spam':
-            return { title, message: `Your reply ${reply} shows for you, but X puts it under "${last.section || 'Probable spam'}".` }
+        case 'probable_spam': {
+            const under = `under "${last.section || 'Probable spam'}"`
+            return { title, message: shows ? `Your reply ${reply} shows for you, but X puts it ${under}.` : `X puts your reply ${reply} ${under}.` }
+        }
         case 'missing':
-            return { title, message: `Your reply ${reply} shows for you, but others don't see it under the post.` }
+            return { title, message: shows ? `Your reply ${reply} shows for you, but others don't see it under the post.` : `Others don't see your reply ${reply} under the post.` }
         case 'unavailable':
             return { title, message: `Your reply ${reply} shows for you, but others get "This Post is unavailable" instead.` }
         case 'hidden_by_author':
-            return { title, message: `Your reply ${reply} was hidden by the post's author. Others find it only on the post's hidden-replies page.` }
+            return { title: "The post's author hid your reply", message: `Others find ${reply} only on the post's hidden-replies page.` }
         default:
             return { title, message: `X hides your reply ${reply} from others without telling you.` }
     }

@@ -314,15 +314,18 @@ async function mayCount(post: string, now: number): Promise<boolean> {
     return true
 }
 
-// How many of the posts the user read here the page doesn't show now. The
-// page says what it shows, so this only decides whether the note appears.
+// How many of the posts the user read here the page doesn't show now, and how
+// many of those are direct replies, which X may still have to load. The page
+// says what it shows, so this only decides whether the note appears, and its
+// count.
 async function onCount(msg: any, sender: chrome.runtime.MessageSender) {
     const who = await pageSender(msg, sender)
     const settings = await archiveSettings()
     if (!who || !settings.on) return { ok: false }
     if (!(await mayCount(who.post, Date.now()))) return { ok: false }
     const showing = new Set(idList(msg.showing, MAX_SHOWING))
-    return { ok: true, count: (await missingOn(who.post, who.me.userId, showing, settings, Date.now())).length }
+    const missing = await missingOn(who.post, who.me.userId, showing, settings, Date.now())
+    return { ok: true, count: missing.length, replies: missing.filter(c => c.pages.some(p => p.post === who.post && p.role === 'reply')).length }
 }
 
 // The posts checks on a post reached in the last hour, oldest first, so the

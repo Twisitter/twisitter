@@ -33,7 +33,7 @@ import {
     startConnect,
 } from './src/connect'
 import { errorText, logEvent } from './src/diaglog'
-import { accountTrouble, ensureAlarms, forget, notePageUser, recentReplies, runTick, SOON_ALARM, TICK_ALARM, tickSoon, toNewReply, trackByLink, updateBadge } from './src/monitor'
+import { accountTrouble, ensureAlarms, forget, markSeen, notePageUser, recentReplies, runTick, SOON_ALARM, TICK_ALARM, tickSoon, toNewReply, trackByLink, updateBadge } from './src/monitor'
 import { openReport } from './src/report'
 import { BEARER_KEY, installFirefoxHeaderListener, OPS_KEY, readsInWindow } from './src/requests'
 import { addToOpenXTabs, onSetupTabUrl, openX, setupSessionSet, setupSignedIn, setupState, setupTabClosed, signInOnX, type Asker } from './src/setup'
@@ -249,7 +249,7 @@ api.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             if (!isTweetId(msg.id)) return
             return reply(forget(msg.id).then(updateBadge).then(() => ({ ok: true })))
         case 'mark-seen':
-            return reply(updateBadge().then(() => ({ ok: true })))
+            return reply(markSeen().then(() => ({ ok: true })))
         case 'open-report':
             // twisitter.com's report form, with the details in the link's
             // #fragment unless the popup says the browser's setting keeps them

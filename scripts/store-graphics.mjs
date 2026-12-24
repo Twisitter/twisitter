@@ -177,8 +177,10 @@ try {
         await page.close()
     }
     // the popup at its own width (the toolbar popup, not the wide tab layout)
-    await capture(`chrome-extension://${id}/src/popup.html`, 380, 700, 'popup.png', { waitFor: '.replies li:nth-child(5)', fullPage: true })
-    await capture(`chrome-extension://${id}/src/popup.html#welcome`, 600, 800, 'welcome.png', { waitFor: '.welcome .steps li.done:nth-child(3)', fullPage: true })
+    await capture(`chrome-extension://${id}/src/popup.html`, 380, 700, 'popup.png', { waitFor: '.replies li:nth-child(3)', fullPage: true })
+    // the welcome page with its second step to do: connecting the account
+    await worker.evaluate(() => chrome.storage.local.remove(['second_account', 'tracked']))
+    await capture(`chrome-extension://${id}/src/popup.html#welcome`, 600, 800, 'welcome.png', { waitFor: '.welcome .steps li.done:nth-child(1)', fullPage: true })
 } finally {
     await context.close()
 }

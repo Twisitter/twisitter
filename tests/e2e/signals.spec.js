@@ -96,9 +96,14 @@ test('X’s own signals reach the popup and the in-page note', async ({ context,
 
     const popup = await context.newPage()
     await popup.goto(popupUrl(extensionId))
-    const why = popup.locator('li.reply .why')
-    await expect(why).toContainText(`X also holds its author's account back until it's sure a person runs it (X's "Unlock more on X" notice), a common reason for this.`)
-    await expect(why).toContainText(`X's data files it as "LowQuality", and as "HighQuality" for its author.`)
+    const item = popup.locator('li.reply')
+    await expect(item.locator('.why')).toHaveText('@viewer sees it only after clicking "Show probable spam".')
+    // the reasons are under "How it was checked"
+    const how = item.getByText(`X also holds your account back until it's sure a person runs it (X's "Unlock more on X" notice), a common reason for this.`)
+    await expect(how).toBeHidden()
+    await item.getByText('How it was checked').click()
+    await expect(how).toBeVisible()
+    await expect(how).toContainText(`X's data files it as "LowQuality", and as "HighQuality" for its author.`)
 
     // the in-page note gives the same reason
     await context.route('https://x.com/poster/status/' + IDS.missingParent, route =>

@@ -1,5 +1,5 @@
 // The personal archive's note on a post's page: how many of the posts the user
-// read there aren't showing now, a button to check them, and what the check
+// read there aren't on it now, a button to check them, and what the check
 // found. It renders in a closed shadow root with its own styles, inside X's
 // own cell for the post (never a cell of its own), so the page's scripts
 // can't read it and X's styles don't reach it. Built with DOM calls only;
@@ -32,7 +32,9 @@ export interface ResultView {
 }
 
 export type NoteView =
-    | { kind: 'count'; count: number; again?: boolean; problem?: string }
+    // replies: the direct replies among them. list: the replies under the
+    // post, with more to load, read to their end, or none (the post is gone)
+    | { kind: 'count'; count: number; replies: number; list: 'more' | 'ended' | 'none'; again?: boolean; problem?: string }
     | { kind: 'checking'; done: number; total: number }
     | { kind: 'results'; items: ResultView[]; more: number; stop?: string }
 
@@ -85,10 +87,11 @@ button.act {
     cursor: pointer;
 }
 button.act:disabled { opacity: 0.5; cursor: default; }
-.item + .item { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(128, 128, 128, 0.3); }
+.item { margin-top: 9px; padding-left: 10px; border-left: 3px solid rgba(128, 128, 128, 0.4); }
+.item.red { border-left-color: #d91828; }
 .pill {
     display: inline-block;
-    margin: 0 4px;
+    margin-right: 6px;
     padding: 0 8px;
     border-radius: 999px;
     font-size: 12px;
@@ -96,20 +99,20 @@ button.act:disabled { opacity: 0.5; cursor: default; }
     line-height: 18px;
     background: rgba(128, 128, 128, 0.2);
 }
-.pill.red { background: rgb(244, 33, 46); color: #fff; }
+.pill.red { background: #d91828; color: #fff; }
 .which { opacity: 0.75; }
 .line, .meta, .media, .quoting, .foot { margin-top: 4px; }
 .line, .meta, .media, .quoting, .foot { opacity: 0.75; }
-.who { margin-top: 8px; }
+.foot { margin-top: 9px; }
+.who { margin-top: 4px; }
 .who .name { font-weight: 700; }
 .text { margin-top: 4px; white-space: pre-wrap; }
 `
 
-const WHICH: Record<Role, string> = {
+// Where a post shown in the results sat, unless it was a reply
+const WHICH: Partial<Record<Role, string>> = {
     post: 'This post',
     above: 'A post above this one',
-    reply: 'A reply',
-    deeper: 'A reply',
     quoted: 'Quoted in a post here',
     'quoted-reply': 'Quoted in a reply here',
 }
@@ -123,17 +126,73 @@ const PILL: Partial<Record<Finding, { text: string; red?: boolean }>> = {
     not_in_first_pages: { text: 'Not in the first pages X lists' },
     shows: { text: 'Shows on its own page' },
 }
+// The order the results show their posts in: what was hidden first
+const ORDER: Finding[] = ['hidden', 'hidden_by_first', 'fold', 'not_listed', 'not_in_first_pages', 'shows']
+const HIDDEN: Finding[] = ['hidden', 'hidden_by_first', 'fold']
 
-// The one line for a finding that shows no words
-const LINE: Partial<Record<Finding, string>> = {
-    gone: "isn't on X for you now.",
-    suspended: 'is from an account X suspended.',
-    muted: 'is from an account you mute.',
-    blocked: 'is from an account you block.',
-    blocked_by: 'is from an account that blocks you.',
-    withheld: "is withheld in some countries, so it isn't shown here.",
-    listed: 'is still in the list, further down.',
-    unknown: "couldn't be checked this time.",
+// What a finding says of one post, of several, and after "None of them" when
+// it's a thing they aren't. In the order the counts of posts without words
+// come in.
+const LINE: Partial<Record<Finding, [one: string, several: string, none?: string]>> = {
+    suspended: ['is from an account X suspended', 'are from accounts X suspended'],
+    gone: ["isn't on X for you now", "aren't on X for you now", 'is on X for you now'],
+    blocked_by: ['is from an account that blocks you', 'are from accounts that block you'],
+    muted: ['is from an account you mute', 'are from accounts you mute'],
+    blocked: ['is from an account you block', 'are from accounts you block'],
+    withheld: ["is withheld in some countries, so it isn't shown here", "are withheld in some countries, so they aren't shown here"],
+    unknown: ["couldn't be checked this time", "couldn't be checked this time", 'could be checked this time'],
+    listed: ['is still in the list, further down', 'are still in the list, further down'],
+    not_listed: ["isn't in the list now", "aren't in the list now", 'is in the list now'],
+    not_in_first_pages: ["isn't in the first pages X lists", "aren't in the first pages X lists", 'is in the first pages X lists'],
+    shows: ['shows on its own page', 'show on their own pages'],
+}
+
+const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? word : many}`
+type Counted = Pick<ResultView, 'finding' | 'post'>
+const howMany = (items: Counted[], ...of: Finding[]) => items.filter(r => of.includes(r.finding)).length
+const allSame = (items: Counted[]) => items.every(r => r.finding === items[0].finding)
+
+// The posts read here that aren't on the page. While X has more replies to
+// load, the ones missing may only be further down, and it says no more.
+export function countText({ count, replies, list }: { count: number; replies: number; list: 'more' | 'ended' | 'none' }): string {
+    const others = count - replies
+    const missing = (n: number) => `${plural(n, 'post')} you read here ${n === 1 ? "isn't" : "aren't"}`
+    if (list === 'more' && replies)
+        return others ? `${missing(others)} showing now, and ${replies} more ${replies === 1 ? "hasn't" : "haven't"} loaded yet.` : `${plural(replies, 'post')} you read here ${replies === 1 ? "hasn't" : "haven't"} loaded yet.`
+    return `${missing(count)} ${list === 'ended' && !others ? 'in the list' : 'showing'} now.`
+}
+
+// The results' first line: how many are hidden, or else what the first of the
+// posts shown under it is. `more`: posts the check left for later.
+export function resultsText(items: Counted[], more = 0): string {
+    const n = items.length
+    const posts = more ? 'posts checked' : 'posts you read here'
+    // "The post you read here", "2 of the 5 posts you read here", "Both", "All 5"
+    const ofThem = (k: number) => (n === 1 ? 'The post you read here' : `${k < n ? `${k} of the ${n}` : n === 2 ? 'Both' : `All ${n}`} ${posts}`)
+    const noneOf = n === 2 ? `Neither of the ${posts}` : `None of the ${n} ${posts}`
+    const hidden = howMany(items, ...HIDDEN)
+    const dropped = howMany(items, 'not_listed')
+    if (hidden) return `${ofThem(hidden)} ${hidden === 1 ? 'is' : 'are'} hidden now${dropped ? `, and ${dropped} ${dropped === 1 ? "isn't" : "aren't"} in the list` : ''}.`
+    const line = LINE[items[0].finding]
+    if (n > 1 && allSame(items) && line?.[2]) return `${noneOf} ${line[2]}.`
+    const what = allSame(items) ? items[0].finding : ORDER.find(f => howMany(items, f))
+    const k = what ? howMany(items, what) : 0
+    return what && LINE[what] ? `${ofThem(k)} ${LINE[what]![k === 1 ? 0 : 1]}.` : `${noneOf} was found hidden by the post's author or behind "Show probable spam".`
+}
+
+// What came of the posts whose words don't show, in one line; '' when the
+// first line said it
+export function othersText(items: Counted[]): string {
+    if (allSame(items)) return ''
+    const plain = items.filter(r => !r.post)
+    const kinds = (Object.keys(LINE) as Finding[]).map(f => [f, howMany(plain, f)] as const).filter(([, n]) => n)
+    return kinds
+        .map(([f, n]) => {
+            // the last of them, once everything else has been said
+            const last = f === 'listed' && n < items.length
+            return `${last ? (n === 1 ? 'The other one' : `The other ${n}`) : n} ${LINE[f]![n === 1 ? 0 : 1]}.`
+        })
+        .join(' ')
 }
 
 // Why a check stopped before its end
@@ -142,7 +201,9 @@ const STOPS: Record<string, string> = {
     click_limit: 'One click reads only so much, so it stopped there. Check again later for the rest.',
     rate_limited: 'X asked for a pause. Check again later.',
     signed_out: 'X stopped taking your sign-in.',
-    stale_client: 'X changed its web app. Reload this page, then check again.',
+    // a page teaches Twisitter the requests it makes (inject.ts, learnOp): the
+    // post's as it loads, the other only when its hidden replies are opened
+    stale_client: 'X changed its web app. Reload this page, open "View hidden replies" in the post\'s three-dot menu, then come back and check again.',
     connecting: 'A second account began signing in.',
     account_changed: 'The account signed in changed.',
     other_account: 'x.com here is signed in to your second account now.',
@@ -151,7 +212,6 @@ const STOPS: Record<string, string> = {
 }
 export const stopText = (why: string | undefined) => (why ? STOPS[why] || "The check couldn't finish. Check again later." : '')
 
-const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? word : many}`
 const COUNT_WORDS: Array<[keyof Counts, string, string?]> = [
     ['replies', 'reply', 'replies'],
     ['reposts', 'repost'],
@@ -251,17 +311,17 @@ export class ArchiveNote {
         ]
     }
 
-    private item(r: ResultView, now: number): HTMLElement {
-        const which = WHICH[r.role] || 'A post'
-        const read = agoTwo(r.readAt, now)
-        if (!r.post) {
-            const words = LINE[r.finding] || LINE.unknown!
-            return element('div', 'item', this.head(' ', element('span', '', `${which} you read here ${read} ${words}`)))
-        }
+    // A post the check found somewhere else than in the list, in X's words now
+    private item(r: ResultView & { post: ShownPost }, now: number): HTMLElement {
         const pill = r.finding === 'fold' ? { text: r.section || 'Probable spam' } : PILL[r.finding] || { text: 'Not showing here' }
-        const pillEl = element('span', `pill${pill.red ? ' red' : ''}`, pill.text)
-        const line = `You read it here ${read}. Shown as X serves it now.`
-        return element('div', 'item', this.head(pillEl, element('span', 'which', which)), element('div', 'line', line), ...this.postParts(r.post))
+        const which = WHICH[r.role]
+        return element(
+            'div',
+            `item${pill.red ? ' red' : ''}`,
+            element('div', '', element('span', `pill${pill.red ? ' red' : ''}`, pill.text), which && element('span', 'which', which)),
+            ...this.postParts(r.post),
+            element('div', 'line', `You read it here ${agoTwo(r.readAt, now)}. ${r.post.text ? 'These are its words on X now.' : 'This is how X shows it now.'}`),
+        )
     }
 
     // Draws what the note says now; the same view isn't drawn twice
@@ -271,14 +331,16 @@ export class ArchiveNote {
         this.key = key
         const kids: HTMLElement[] = []
         if (view.kind === 'count') {
-            const words = `${plural(view.count, 'post')} you read here ${view.count === 1 ? "isn't" : "aren't"} showing now.`
-            kids.push(this.head(': ', words, this.button(view.again ? 'Check again' : 'Check them')))
+            kids.push(this.head(': ', countText(view), this.button(view.again ? 'Check again' : 'Check them')))
             if (view.problem) kids.push(element('div', 'foot', view.problem))
         } else if (view.kind === 'checking') {
             kids.push(this.head(': ', `Checking ${Math.min(view.done + 1, view.total)} of ${view.total}…`))
         } else {
-            for (const r of view.items) kids.push(this.item(r, now))
+            kids.push(this.head(': ', resultsText(view.items, view.more)))
+            const withWords = view.items.filter((r): r is ResultView & { post: ShownPost } => !!r.post)
+            for (const r of withWords.sort((a, b) => ORDER.indexOf(a.finding) - ORDER.indexOf(b.finding))) kids.push(this.item(r, now))
             const foot = [
+                othersText(view.items),
                 view.more ? `${plural(view.more, 'more post')} you read here ${view.more === 1 ? "wasn't" : "weren't"} checked this time.` : '',
                 stopText(view.stop),
             ]

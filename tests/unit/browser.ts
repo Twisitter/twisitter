@@ -29,6 +29,8 @@ export function fakeBrowser() {
     let cookieDelayMs = 0
     // the notifications shown, in order
     const notes: Array<{ title: string; message: string }> = []
+    // the number on the icon now
+    const badge = { text: '' }
     let nextTab = 100
     const tabById = (id: number) => {
         const t = openTabs.find(x => x.id === id)
@@ -51,7 +53,7 @@ export function fakeBrowser() {
                 remove: async (k: string | string[]) => void (Array.isArray(k) ? k : [k]).forEach(x => delete store[x]),
             },
         },
-        action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+        action: { setBadgeText: async ({ text }: { text: string }) => void (badge.text = text), setBadgeBackgroundColor: async () => {} },
         notifications: { create: async (_id: string, o: { title: string; message: string }) => void notes.push({ title: o.title, message: o.message }) },
         declarativeNetRequest: {
             getSessionRules: async () => structuredClone(rules),
@@ -127,6 +129,7 @@ export function fakeBrowser() {
         cookieJar,
         refusedCookies,
         notes,
+        badge,
         slowCookies(ms: number) {
             cookieDelayMs = ms
         },
@@ -146,6 +149,7 @@ export function fakeBrowser() {
             refusedCookies.clear()
             cookieDelayMs = 0
             notes.length = 0
+            badge.text = ''
             nextTab = 100
         },
     }
@@ -168,6 +172,8 @@ export async function settle<T>(work: Promise<T>): Promise<T> {
         () => (done = true),
         () => (done = true),
     )
-    for (let i = 0; i < 1000 && !done; i++) await vi.advanceTimersByTimeAsync(500)
+    // each test first waits out the reads of those before it in the file, which
+    // adds up (requests.ts keeps lastReadAt)
+    for (let i = 0; i < 4000 && !done; i++) await vi.advanceTimersByTimeAsync(500)
     return work
 }

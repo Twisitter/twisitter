@@ -7,7 +7,7 @@
 // works, or X wants a pause, comes from the checks' own answers.
 
 import api from './api'
-import { checkReply, isFinding, type CheckOutcome, type Read } from './check'
+import { checkReply, HIDDEN_STATES, isFinding, type CheckOutcome, type Read } from './check'
 import { getSecondAccount, isConnecting } from './connect'
 import { notification } from './describe'
 import { logEvent, noteRead, noteRound, stamp } from './diaglog'
@@ -163,35 +163,52 @@ export const recentReplies = (tweets: XTweet[], userId: string, now = Date.now()
         .map(t => toNewReply(t, 'replies_tab'))
         .filter((r): r is NewReply => !!r && now - (r.createdAt ?? 0) < REPLIES_TAB_MAX_AGE_MS)
 
-// The user's Replies tab, for replies posted anywhere, the phone apps included
-async function refreshRepliesTab(me: Me, force: boolean) {
+// The user's Replies tab, for replies posted anywhere, the phone apps
+// included. Returns what kept it from being read, if anything did.
+async function refreshRepliesTab(me: Me, force: boolean): Promise<string | undefined> {
     const at = await getLocal<number>(KEYS.repliesTabAt, 0)
-    if (!force && Date.now() - at < REPLIES_TAB_EVERY_MS) return
+    if (!force && Date.now() - at < REPLIES_TAB_EVERY_MS) return undefined
     await setLocal(KEYS.repliesTabAt, Date.now())
     const answer = await readAsUserNoted('UserRepliesTimeline', repliesTabVariables(me.userId))
-    if (classifyAnswer(answer) !== 'ok') return
+    const kind = classifyAnswer(answer)
+    if (kind !== 'ok') return kind
     await trackReplies(recentReplies(parseTimeline(answer.json).tweets, me.userId))
+    return undefined
 }
+
+// Missing or filed away at that check, and for its author too: no finding
+const sameForAuthor = (last?: CheckOutcome) => !!last && HIDDEN_STATES.has(last.state) && !isFinding(last)
 
 // The roles for one reply. Usually the user wrote it and the second account is
 // "others". A reply the second account wrote (added by link) swaps them.
-// userOk: the user's own session works, as far as X last said
+// userOk: the user's own session works, as far as X last said. Without it, null
+// for a reply that only the user's view can tell about: it waits, unread.
 export function rolesFor(reply: Tracked, me: Me | null, second: SecondAccount, userOk = true) {
     const asSecond = readAsSecondNoted(second)
     if (reply.authorId && reply.authorId === second.userId)
         return userOk ? { asViewer: readAsUserNoted, asAuthor: asSecond, viewer: me ? `@${me.screenName}` : 'your account', viewerGraduated: me?.graduated } : null
+    const own = !!me && reply.authorId === me.userId
+    if (own && !userOk && sameForAuthor(reply.last)) return null
     return {
         asViewer: asSecond,
-        asAuthor: userOk && me && reply.authorId === me.userId ? readAsUserNoted : undefined,
+        asAuthor: own && userOk ? readAsUserNoted : undefined,
         viewer: `@${second.screenName}`,
         viewerGraduated: second.graduated,
     }
 }
 
+// The last check found it the same for its author. One that didn't get to read
+// the author's view can't tell whether that has changed, so that answer stands.
+function keepSame(outcome: CheckOutcome, last?: CheckOutcome): CheckOutcome {
+    if (!sameForAuthor(last) || !isFinding(outcome) || outcome.state === 'hidden_by_author' || outcome.authorSees !== undefined) return outcome
+    return { ...outcome, state: 'unknown', detail: "its author's view wasn't read, and before, that view didn't list it as usual either" }
+}
+
 async function checkOne(reply: Tracked, me: Me | null, second: SecondAccount, userOk: boolean): Promise<CheckOutcome | null> {
     const roles = rolesFor(reply, me, second, userOk)
     if (!roles) return null
-    const outcome = await checkReply(reply, roles.asViewer, roles.asAuthor)
+    const seen = await checkReply(reply, roles.asViewer, roles.asAuthor)
+    const outcome = keepSame(seen, reply.last)
     const now = Date.now()
     await updateTracked(tracked => {
         const t = tracked[reply.id]
@@ -204,9 +221,12 @@ async function checkOne(reply: Tracked, me: Me | null, second: SecondAccount, us
             t.last = record
             delete t.lastTry
             t.history = withCheck(t.history, record)
+            // hidden again later, it's news again
+            if (!isFinding(record)) delete t.seen
         }
-        // one that stopped early tries again, less often each time in a row
-        if (outcome.stop) {
+        // one that stopped early, or whose read of the author's view failed
+        // when only that could tell, tries again, less often each time in a row
+        if (outcome.stop || (outcome !== seen && roles.asAuthor)) {
             t.stops = (t.stops || 0) + 1
             t.nextCheckAt = retryAt(t.capturedAt, t.stops, now)
         } else {
@@ -219,8 +239,12 @@ async function checkOne(reply: Tracked, me: Me | null, second: SecondAccount, us
 
 export interface TickReport {
     skipped?: string
-    // `was`: the state the reply's check before this one came to
-    checked: Array<{ id: string; state: string; was?: string; reads: number; stop?: string }>
+    // why the user's Replies tab wasn't read, when the round meant to: how X
+    // answered (AnswerKind), or the trouble with their session (AccountStatus)
+    tab?: string
+    // `was`: the state the reply's check before this one came to. `hidden`,
+    // `wasHidden`: this check, or the one before, found it hidden from others
+    checked: Array<{ id: string; state: string; was?: string; hidden?: boolean; wasHidden?: boolean; reads: number; stop?: string }>
     findings: number
 }
 
@@ -232,8 +256,14 @@ export function runTick(opts: { force?: boolean; only?: string } = {}): Promise<
         await setLocal(KEYS.lastTick, Date.now())
         if (await isConnecting()) return { ...report, skipped: 'connecting' }
         const me = await getLocal<Me | null>(KEYS.me, null)
-        const userOk = !(await accountTrouble('user'))
-        if (me && userOk && !opts.only) await refreshRepliesTab(me, !!opts.force).catch(() => {})
+        // Read before the Replies tab, whose answer can begin a pause: X limits
+        // each kind of read by itself, and the checks need the author's view
+        const own = await accountTrouble('user')
+        const userOk = !own
+        if (me && !opts.only) {
+            const why = own ? (opts.force ? own.state : undefined) : await refreshRepliesTab(me, !!opts.force).catch(() => undefined)
+            if (why) report.tab = why
+        }
         const second = await getSecondAccount()
         if (!second) return { ...report, skipped: 'no_second_account' }
         const trouble = await accountTrouble('second')
@@ -242,8 +272,8 @@ export function runTick(opts: { force?: boolean; only?: string } = {}): Promise<
         const now = Date.now()
         const due = Object.values(tracked)
             .filter(t => (opts.only ? t.id === opts.only : opts.force || t.nextCheckAt <= now))
-            // a reply the second account wrote waits while the user's session
-            // can't be read; it mustn't hold up the replies behind it
+            // one that needs the user's own view waits while that can't be
+            // read; it mustn't hold up the replies behind it
             .filter(t => rolesFor(t, me, second, userOk))
             .sort((a, b) => a.nextCheckAt - b.nextCheckAt)
             .slice(0, opts.only ? 1 : opts.force ? 5 : CHECKS_PER_TICK)
@@ -268,6 +298,8 @@ export function runTick(opts: { force?: boolean; only?: string } = {}): Promise<
                 id: reply.id,
                 state: outcome.state,
                 ...(reply.last && { was: reply.last.state }),
+                ...(isFinding(outcome) && { hidden: true }),
+                ...(reply.last && isFinding(reply.last) && { wasHidden: true }),
                 reads: outcome.reads,
                 ...(outcome.stop && { stop: outcome.stop }),
             })
@@ -296,15 +328,28 @@ export function runTick(opts: { force?: boolean; only?: string } = {}): Promise<
 
 const actionApi = () => (__BUILT_FOR__ === 'firefox' ? (api as any).browserAction : api.action)
 
+// Found hidden since the user last opened the popup
+const unseen = (t: Tracked) => !!t.last && isFinding(t.last) && !t.seen
+
+// The number on the icon: the replies found hidden that the user hasn't seen
+// in the popup yet
 export async function updateBadge() {
-    const tracked = await getTracked()
-    const n = Object.values(tracked).filter(t => t.last && isFinding(t.last)).length
+    const n = Object.values(await getTracked()).filter(unseen).length
     try {
         await actionApi().setBadgeText({ text: n ? String(n) : '' })
         await actionApi().setBadgeBackgroundColor({ color: '#b3261e' })
     } catch {
         /* no badge here */
     }
+}
+
+// The popup is open on the list: what's hidden now has been seen
+export async function markSeen() {
+    if (Object.values(await getTracked()).some(unseen))
+        await updateTracked(tracked => {
+            for (const t of Object.values(tracked)) if (unseen(t)) t.seen = true
+        })
+    await updateBadge()
 }
 
 async function notify(keys: string[]) {
@@ -328,29 +373,41 @@ async function notify(keys: string[]) {
     }
 }
 
-// A reply named by its link: one read of its page says what it replies to
-export async function trackByLink(url: string): Promise<{ ok: boolean; error?: string; id?: string }> {
+// A reply named by its link: one read of its page says what it replies to.
+// `error` is a code the popup has words for (popup-words.ts, LINK_PROBLEMS);
+// X's own words go in the log. `already`: it was watched before.
+export interface LinkResult {
+    ok: boolean
+    error?: string
+    id?: string
+    already?: boolean
+}
+export async function trackByLink(url: string): Promise<LinkResult> {
     const m = String(url).match(/^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}|i\/web)\/status\/(\d{1,25})/)
     if (!m) return { ok: false, error: 'not_a_post_link' }
     const id = m[1]
-    if ((await getTracked())[id]) return { ok: true, id }
+    if ((await getTracked())[id]) return { ok: true, id, already: true }
     // its first read is as the user, which waits while a second account signs in
     if (await isConnecting()) return { ok: false, error: 'connecting' }
     const second = await getSecondAccount()
     const me = await getLocal<Me | null>(KEYS.me, null)
     // the reply opened directly, as the user, or as the second account when
     // nobody is known to be signed in here
-    const answer =
-        me || !second
-            ? await readAsUserNoted('TweetDetail', tweetDetailVariables(id))
-            : await readAsSecondNoted(second)('TweetDetail', tweetDetailVariables(id))
+    const asSecond = !me && second ? second : null
+    // X asked for a pause: a link can wait for its end too
+    if ((await accountTrouble(asSecond ? 'second' : 'user'))?.state === 'rate_limited') return { ok: false, error: 'rate_limited' }
+    const answer = await (asSecond ? readAsSecondNoted(asSecond) : readAsUserNoted)('TweetDetail', tweetDetailVariables(id))
     const added = await addFrom(answer, id)
-    await logEvent(added.ok ? `watching #${id}, added by its link` : `a reply link wasn't added (#${id}): ${added.error}`).catch(() => {})
+    const why = classifyAnswer(answer) === 'ok' ? added.error : describeAnswer(answer)
+    await logEvent(added.ok ? `watching #${id}, added by its link` : `a reply link wasn't added (#${id}): ${why}`).catch(() => {})
     return added
 }
-async function addFrom(answer: XAnswer, id: string): Promise<{ ok: boolean; error?: string; id?: string }> {
+async function addFrom(answer: XAnswer, id: string): Promise<LinkResult> {
     const kind = classifyAnswer(answer)
-    if (kind !== 'ok') return { ok: false, error: kind === 'signed_out' ? 'signed_out' : describeAnswer(answer) }
+    // 'error' is X's own, or no answer at all, or a read held back by a
+    // sign-in that began meanwhile (requests.ts, notSent)
+    if (kind === 'error') return { ok: false, error: answer.status ? 'x_error' : /^not /.test(answer.failure || '') ? 'connecting' : 'no_answer' }
+    if (kind !== 'ok') return { ok: false, error: kind }
     const tweet = parseTimeline(answer.json).tweets.find(t => t.id === id)
     if (!tweet || tweet.kind !== 'tweet') return { ok: false, error: 'not_found' }
     const reply = toNewReply(tweet, 'link')

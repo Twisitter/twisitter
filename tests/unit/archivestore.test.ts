@@ -213,13 +213,15 @@ describe('what an x.com tab may send', () => {
         const now = Date.now()
         expect(await send({ action: 'archive-state' })).toEqual({ on: true })
         expect(await keep([at(F, 'post', now), reply(LATE, now), reply(LATE2, now), { ...reply(R1, now, { replyTo: LATE }), role: 'deeper' }])).toEqual({ ok: true, kept: 4 })
-        expect(await count([F, LATE, LATE2, R1])).toEqual({ ok: true, count: 0 })
+        expect(await count([F, LATE, LATE2, R1])).toEqual({ ok: true, count: 0, replies: 0 })
         // a reply to a reply isn't counted
-        expect(await count([F])).toEqual({ ok: true, count: 2 })
+        expect(await count([F])).toEqual({ ok: true, count: 2, replies: 2 })
+        // the post itself isn't one of its replies
+        expect(await count([LATE])).toEqual({ ok: true, count: 2, replies: 1 })
         // a copy that knows its post's later versions isn't counted while the page shows one
         await keep([reply('1900000000000000049', now, { edits: ['1900000000000000049', '1900000000000000052'] })])
-        expect(await count([F, LATE, LATE2])).toEqual({ ok: true, count: 1 })
-        expect(await count([F, LATE, LATE2, '1900000000000000052'])).toEqual({ ok: true, count: 0 })
+        expect(await count([F, LATE, LATE2])).toEqual({ ok: true, count: 1, replies: 1 })
+        expect(await count([F, LATE, LATE2, '1900000000000000052'])).toEqual({ ok: true, count: 0, replies: 0 })
     })
 
     it("refuses a tab that isn't on the post, isn't the user's, or isn't on the main cookies", async () => {
@@ -296,7 +298,7 @@ describe('what an x.com tab may send', () => {
         const now = Date.now()
         await keepCopies([reply(LATE, now - 8 * DAY), reply(LATE2, now - DAY)], F, me.userId)
         await keepCopies([reply(R1, now - DAY)], F, '200000077')
-        expect(await count([F])).toEqual({ ok: true, count: 1 })
+        expect(await count([F])).toEqual({ ok: true, count: 1, replies: 1 })
     })
 
     it('counts for at most 200 posts an hour, so a page script asking about many threads gets nowhere', async () => {
@@ -304,12 +306,12 @@ describe('what an x.com tab may send', () => {
         // the posts earlier tests counted are an hour old
         vi.advanceTimersByTime(HOUR)
         const posts = Array.from({ length: 201 }, (_, i) => String(1900000000000000400n + BigInt(i)))
-        for (const p of posts.slice(0, 200)) expect(await count([], { post: p }, fromTab(urlOf(p)))).toEqual({ ok: true, count: 0 })
+        for (const p of posts.slice(0, 200)) expect(await count([], { post: p }, fromTab(urlOf(p)))).toEqual({ ok: true, count: 0, replies: 0 })
         expect(await count([], { post: posts[200] }, fromTab(urlOf(posts[200])))).toEqual({ ok: false })
         // a post counted already still is
-        expect(await count([], { post: posts[0] }, fromTab(urlOf(posts[0])))).toEqual({ ok: true, count: 0 })
+        expect(await count([], { post: posts[0] }, fromTab(urlOf(posts[0])))).toEqual({ ok: true, count: 0, replies: 0 })
         vi.advanceTimersByTime(HOUR)
-        expect(await count([], { post: posts[200] }, fromTab(urlOf(posts[200])))).toEqual({ ok: true, count: 0 })
+        expect(await count([], { post: posts[200] }, fromTab(urlOf(posts[200])))).toEqual({ ok: true, count: 0, replies: 0 })
     })
 })
 

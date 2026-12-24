@@ -8,13 +8,15 @@
 //   one of X's interstitials only once opened, never the user's own);
 // - once the answers pause, the background says how many of the posts the
 //   user read here before the page doesn't show now, and the note says so
-//   (archive-note.ts), with a button to check them;
+//   (archive-note.ts), with a button to check them. While X has more replies
+//   to load, it says only that they haven't loaded yet;
 // - a person's click on it asks the background to check them as the user,
 //   and the note shows what it found for ten minutes.
 
 import { readThreadAnswer, statusIdFromUrl, type PageCopy, type PostRecord, type Role } from './archive-copy'
 import { ArchiveNote, type NoteView, type ResultView } from './archive-note'
 import { articleTweetId } from './note'
+import { findInstructions } from './timeline'
 
 // How long the answers pause before the note counts, and keeps wait to go
 // together, but never longer than FLUSH_MAX_MS while the page keeps changing
@@ -27,12 +29,23 @@ const MAX_PER_MESSAGE = 100
 const MAX_SHOWING = 5000
 // the post pages this tab remembers, for a return to one X serves from its cache
 const MAX_VISITS = 20
+// and the reply lists of each, for a return to an order picked before
+const MAX_LISTS = 4
 
 const CHECK_ERRORS: Record<string, string> = {
     already_checking: 'Another check is running. Try again in a minute.',
     read_limit: 'Twisitter keeps under a set number of reads per 15 minutes. Try again later.',
-    user_trouble: 'X isn’t taking reads with your account right now.',
-    not_here: 'Twisitter can’t check from this page.',
+    user_trouble: "X isn't taking reads with your account right now. Try again later.",
+    not_here: "Twisitter can't check from this page.",
+}
+
+// The replies under the post, as X's page loads them. A first page (the post
+// opened, or another order picked) starts a list of its own.
+interface List {
+    // the posts its pages held, X's notices included
+    entries: Set<string>
+    // the cursor X's page loads more of it with; none once it has ended
+    next?: string
 }
 
 interface Visit {
@@ -54,8 +67,13 @@ interface Visit {
     sent: Set<string>
     // the tab went to another page since
     away?: boolean
-    answers: number
+    // the one X's page loaded from last comes first
+    lists: List[]
+    // the last count: the posts read here that aren't on the page, the direct
+    // replies among them, and whether X had more of the list to load then
     count: number
+    replies: number
+    list: 'more' | 'ended' | 'none'
     again: boolean
     problem?: string
     checking?: { done: number; total: number }
@@ -82,7 +100,7 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
     const visitFor = (post: string): Visit => {
         let v = visits.get(post)
         if (!v) {
-            v = { post, focal: 'absent', showing: new Set(), pending: new Map(), quotes: new Map(), onScreen: new Map(), outbox: [], sent: new Set(), answers: 0, count: 0, again: false }
+            v = { post, focal: 'absent', showing: new Set(), pending: new Map(), quotes: new Map(), onScreen: new Map(), outbox: [], sent: new Set(), lists: [], count: 0, replies: 0, list: 'more', again: false }
             visits.set(post, v)
             if (visits.size > MAX_VISITS) {
                 const oldest = visits.keys().next().value!
@@ -136,6 +154,8 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         } catch {
             return
         }
+        // X's error holds no list: it says nothing about the page
+        if (!findInstructions(json)) return
         const answer = readThreadAnswer(json, post)
         const v = visitFor(post)
         // X's first page of the post, fetched afresh on a return from another
@@ -144,9 +164,21 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
             if (v.away) restart(v)
             v.away = false
         }
-        v.answers++
         if (answer.focal !== 'absent') v.focal = answer.focal
         if (answer.conversationId) v.conversationId = answer.conversationId
+        // A later page belongs to the list whose cursor it was asked with. The
+        // list goes on while its latest page left a cursor to follow, and ends
+        // with a page that adds nothing to it (check.ts reads it the same way).
+        // "Show probable spam" and a thread's "Show replies" have cursors of
+        // their own, whose answers say nothing about a list.
+        const first = msg.cursor === undefined
+        const list: List | undefined = first ? { entries: new Set() } : v.lists.find(l => l.next === msg.cursor)
+        if (list) {
+            const adds = answer.entries.some(id => !list.entries.has(id))
+            list.next = first || adds ? answer.next : undefined
+            for (const id of answer.entries) list.entries.add(id)
+            v.lists = [list, ...v.lists.filter(l => l !== list)].slice(0, MAX_LISTS)
+        }
         for (const id of answer.showing) v.showing.add(id)
         const me = pageUser()
         for (const { post: p, role } of answer.posts) {
@@ -249,9 +281,16 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
     async function count() {
         const v = current()
         const user = pageUser()
-        if (!on || !v || !user || !v.answers || v.checking || v.results) return render()
+        // without the page's first answer (scripts added to a page already
+        // open), nothing says what it shows
+        if (!on || !v || !user || v.focal === 'absent' || v.checking || v.results) return render()
+        // the list as it is for this count: X's next answer can come before the
+        // background's. A post that's gone has no list.
+        const list = v.focal === 'gone' ? 'none' : v.lists[0] && !v.lists[0].next ? 'ended' : 'more'
         const r = await send({ action: 'archive-count', post: v.post, pageUserId: user, showing: [...v.showing].slice(0, MAX_SHOWING) })
         v.count = r?.ok ? Number(r.count) || 0 : 0
+        v.replies = r?.ok ? Number(r.replies) || 0 : 0
+        v.list = list
         render()
     }
 
@@ -266,7 +305,15 @@ export function startArchive(send: (msg: Record<string, unknown>) => Promise<any
         let view: NoteView | null = null
         if (v.checking) view = { kind: 'checking', ...v.checking }
         else if (v.results) view = { kind: 'results', items: v.results.items, more: v.results.more, ...(v.results.stop ? { stop: v.results.stop } : {}) }
-        else if (v.count > 0) view = { kind: 'count', count: v.count, ...(v.again ? { again: true } : {}), ...(v.problem ? { problem: v.problem } : {}) }
+        else if (v.count > 0)
+            view = {
+                kind: 'count',
+                count: v.count,
+                replies: v.replies,
+                list: v.list,
+                ...(v.again ? { again: true } : {}),
+                ...(v.problem ? { problem: v.problem } : {}),
+            }
         if (!view) return note.remove()
         note.show(view)
         note.place(v.post, v.focal === 'gone')

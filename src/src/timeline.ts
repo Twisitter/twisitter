@@ -201,7 +201,7 @@ export function parseTimeline(json: any): TimelinePage {
         const type = content.entryType || content.__typename
         if (type === 'TimelineTimelineItem') readItem(entryId, content.itemContent, content.clientEventInfo)
         else if (type === 'TimelineTimelineModule')
-            for (const item of content.items || []) readItem(String(item?.entryId || entryId), item?.item?.itemContent, item?.item?.clientEventInfo)
+            for (const item of Array.isArray(content.items) ? content.items : []) readItem(String(item?.entryId || entryId), item?.item?.itemContent, item?.item?.clientEventInfo)
         else if (type === 'TimelineTimelineCursor') readCursor(entryId, content)
     }
     for (const ins of instructions) {

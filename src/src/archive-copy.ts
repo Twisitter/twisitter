@@ -7,7 +7,7 @@
 // them. Never media, media addresses or profile pictures: media goes in as
 // words (counts of photos, videos and GIFs, and whether there's a poll).
 
-import { createdAtMs, findInstructions, readTweetResult, relationOf, type ReaderRelation } from './timeline'
+import { createdAtMs, findInstructions, parseTimeline, readTweetResult, relationOf, type ReaderRelation } from './timeline'
 import { isTweetId } from './x-api'
 
 // Where a post sat on the page it was read on
@@ -228,13 +228,19 @@ export interface ThreadAnswer {
     // not in this answer (a later page of replies)
     focal: 'shown' | 'gone' | 'absent'
     conversationId?: string
+    // the id of every post it holds, X's notices in a post's place included:
+    // a page of the list that adds none is its end (check.ts, findInList)
+    entries: string[]
+    // the Bottom cursor, which X's page asks for more of the list with, cut
+    // as the page hook cuts the one it asked with (inject.ts)
+    next?: string
 }
 
 // One of the answers a post page (focalId) loaded: its first, or a later page
 // of replies. Only the conversation's parts count: the posts above, the post,
 // and the reply threads; X's other modules (related posts, ads) don't.
 export function readThreadAnswer(json: any, focalId: string): ThreadAnswer {
-    const out: ThreadAnswer = { posts: [], showing: [], focal: 'absent' }
+    const out: ThreadAnswer = { posts: [], showing: [], focal: 'absent', entries: parseTimeline(json).tweets.map(t => t.id) }
     const showing = new Set<string>()
     const ids = new Set<string>()
     let pastFocal = false
@@ -267,6 +273,8 @@ export function readThreadAnswer(json: any, focalId: string): ThreadAnswer {
         for (const entry of entries) {
             const entryId = String(entry?.entryId || '')
             const content = entry?.content
+            const cursor = content?.itemContent || content
+            if (cursor?.cursorType === 'Bottom' && typeof cursor.value === 'string') out.next = cursor.value.slice(0, 2000)
             const single = /^tweet-(\d{1,25})$/.exec(entryId)
             if (single) {
                 const result = content?.itemContent?.tweet_results?.result

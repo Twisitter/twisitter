@@ -181,6 +181,6 @@ test('the popup over the user’s own profile has no account check', async ({ co
     const [tab] = await worker.evaluate(() => chrome.tabs.query({ url: 'https://x.com/*' }))
     const popup = await context.newPage()
     await popup.goto(`${popupUrl(extensionId)}?tab=${tab.id}`)
-    await expect(popup.getByText('You: ')).toBeVisible()
+    await expect(popup.getByText('You are @author')).toBeVisible()
     await expect(popup.getByText("@author's replies", { exact: true })).toHaveCount(0)
 })

@@ -66,7 +66,7 @@ header {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px 14px 10px;
+    padding: 11px 14px 10px;
 }
 header h1 {
     display: flex;
@@ -85,16 +85,35 @@ header h1::before {
     flex: none;
     background: url('../icons/48.png') center / contain no-repeat;
 }
-header .version {
-    color: var(--muted);
-    font-size: 11px;
+/* when the last check was, and Check now */
+header .checked {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 9px;
+    white-space: nowrap;
+}
+header button {
+    padding: 5px 12px;
 }
 section {
-    padding: 10px 14px;
+    padding: 11px 14px;
     border-top: 1px solid var(--line);
 }
+section h2 {
+    margin: 0 0 2px;
+    font-size: 14.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+section p {
+    margin: 6px 0 0;
+}
 footer {
-    padding: 8px 14px 12px;
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 14px 11px;
     border-top: 1px solid var(--line);
     font-size: 12px;
 }
@@ -108,7 +127,7 @@ footer {
     color: var(--muted);
 }
 .small {
-    font-size: 11.5px;
+    font-size: 12px;
 }
 button {
     font: inherit;
@@ -175,8 +194,49 @@ input[type='text']:focus {
 .notice.bad {
     background: var(--bad-bg);
 }
+.notice.warn {
+    background: var(--warn-bg);
+}
 .notice.good {
     background: var(--good-bg);
+}
+.notices {
+    padding: 0 14px 10px;
+    border-top: none;
+}
+.notices .notice {
+    margin: 0 0 6px;
+}
+.notices .notice:last-child {
+    margin-bottom: 0;
+}
+/* what a button did, beside it */
+.answer.bad {
+    color: var(--bad);
+}
+/* a part folded away under its summary */
+details > summary {
+    width: max-content;
+    max-width: 100%;
+    font-size: 12px;
+    color: var(--link);
+    cursor: pointer;
+    list-style: none;
+}
+details > summary::-webkit-details-marker {
+    display: none;
+}
+details > summary:hover {
+    text-decoration: underline;
+}
+details > summary::after {
+    content: ' \25BE';
+}
+details[open] > summary::after {
+    content: ' \25B4';
+}
+details > summary + * {
+    margin-top: 6px;
 }
 .replies {
     list-style: none;
@@ -184,31 +244,55 @@ input[type='text']:focus {
     padding: 0;
 }
 .reply {
-    padding: 10px 0;
-    border-bottom: 1px solid var(--line);
+    padding: 9px 0 10px;
 }
-.reply:last-child {
-    border-bottom: none;
+.reply + .reply {
+    border-top: 1px solid var(--line);
 }
 .reply .text {
-    margin: 3px 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    margin: 4px 0 3px;
+    overflow: hidden;
     overflow-wrap: anywhere;
 }
-.reply a {
+.reply .text a {
     color: inherit;
     text-decoration: none;
 }
-.reply a:hover {
+.reply .text a:hover {
     text-decoration: underline;
 }
-.reply .actions a.muted {
-    color: var(--muted);
+.reply .why {
+    font-size: 12.5px;
+}
+/* the fold's words start on the left, and the reply's links sit across from
+   them, so opening it doesn't move them */
+.reply .foot {
+    position: relative;
+    margin-top: 4px;
+}
+.reply .foot details + .actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+}
+.reply .foot .actions {
+    margin: 0;
+}
+.reply a:not(.text a) {
+    text-decoration: none;
+}
+.reply .actions a:hover,
+.reply details a:hover {
+    text-decoration: underline;
 }
 .badge {
     display: inline-block;
-    padding: 1px 8px;
+    padding: 1px 9px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 700;
     background: var(--card);
     color: var(--muted);
@@ -225,13 +309,14 @@ input[type='text']:focus {
     background: var(--good-bg);
     color: var(--good);
 }
-.why {
-    margin-top: 3px;
-}
 .actions {
     display: flex;
-    gap: 12px;
-    margin-top: 4px;
+    align-items: center;
+    gap: 14px;
+    margin-top: 5px;
+}
+.actions + .small {
+    margin-top: 6px;
 }
 pre.dev {
     max-height: 220px;
@@ -242,40 +327,69 @@ pre.dev {
     border-radius: 6px;
     white-space: pre-wrap;
 }
-.welcome h2 {
-    margin: 4px 0 6px;
-    font-size: 17px;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-}
-.welcome p {
-    margin: 6px 0;
-}
+/* the steps: a number, or a tick once it's done, and the step's own button */
 .steps {
-    margin: 8px 0;
-    padding-left: 20px;
+    list-style: none;
+    margin: 6px 0 0;
+    padding: 0;
 }
 .steps li {
-    margin: 8px 0;
+    display: flex;
+    gap: 10px;
+    padding: 8px 0;
 }
-.steps li::marker {
-    font-weight: 700;
+.steps li > b {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 21px;
+    height: 21px;
+    border-radius: 50%;
+    font-size: 12px;
+    background: var(--card);
 }
-.steps li.done strong::after {
-    content: ' \2713';
+.steps li.done > b {
+    background: var(--good-bg);
     color: var(--good);
 }
-/* the personal archive's switch: a box and its words on one line */
+.steps li > div {
+    flex: 1;
+    min-width: 0;
+}
+.steps li strong {
+    display: block;
+}
+.steps .actions {
+    margin-top: 7px;
+    gap: 9px;
+}
+.welcome p:first-child {
+    margin-top: 0;
+}
+.welcome p {
+    margin-top: 10px;
+}
+/* the personal archive's switch: a box, its words and a line about them */
 label.check {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
-    margin-top: 6px;
+    gap: 9px;
     cursor: pointer;
 }
 label.check input {
     margin: 2px 0 0;
     flex: none;
+}
+label.check strong,
+label.check span > span {
+    display: block;
+}
+#archive .under > * {
+    margin: 6px 0 0 22px;
+}
+#archive .kept {
+    display: flex;
+    gap: 14px;
 }
 select {
     font: inherit;

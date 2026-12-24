@@ -159,7 +159,7 @@ describe('the signed-in accounts’ access flags', () => {
 describe('the notification', () => {
     // the user's own reply: its writer's view was read
     const ME = IDS.authorUser
-    const one = (state: ReplyState, section?: string) => notification([{ text: 'Speaking from day one.', authorId: ME, last: { state, section } }], ME)
+    const one = (state: ReplyState, section?: string, authorSees: boolean | undefined = true) => notification([{ text: 'Speaking from day one.', authorId: ME, last: { state, section, authorSees } }], ME)
     // a reply someone else wrote, added by its link: nobody read its writer's view
     const theirs = (state: ReplyState) => notification([{ text: 'Not mine.', authorId: '300000003', screenName: 'someone', last: { state } }], ME)
 
@@ -170,15 +170,25 @@ describe('the notification', () => {
         expect(one('missing')!.message).toBe('Your reply "Speaking from day one." shows for you, but others don\'t see it under the post.')
         expect(one('unavailable')!.message).toBe('Your reply "Speaking from day one." shows for you, but others get "This Post is unavailable" instead.')
         for (const state of HIDDEN_STATES) {
-            expect(one(state)!.title).toBe('X is hiding one of your replies')
+            expect(one(state)!.title).toBe(state === 'hidden_by_author' ? "The post's author hid your reply" : 'X is hiding one of your replies')
             expect(one(state)!.message).toMatch(/\.$/)
             // the old message for anything but probable spam: "X puts it from others"
             expect(one(state)!.message).not.toContain('puts it from')
         }
     })
 
-    it('never says a reply the post’s author hid shows for its writer: it’s gone from the thread for them too', () => {
-        expect(one('hidden_by_author')!.message).toBe('Your reply "Speaking from day one." was hidden by the post\'s author. Others find it only on the post\'s hidden-replies page.')
+    it('says it shows for the user only when their own view was read', () => {
+        const unread = (state: ReplyState) => notification([{ text: 'Mine.', authorId: ME, last: { state } }], ME)!.message
+        expect(unread('missing')).toBe('Others don\'t see your reply "Mine." under the post.')
+        expect(unread('probable_spam')).toBe('X puts your reply "Mine." under "Probable spam".')
+        // a post X won't show others is only found by that view (check.ts)
+        for (const state of ['missing', 'probable_spam', 'hidden_by_author'] as const) expect(unread(state)).not.toContain('shows for you')
+    })
+
+    it('says who hid it: the post’s author, not X; and never that such a reply shows for its writer, since it’s gone from the thread for them too', () => {
+        expect(one('hidden_by_author')).toEqual({ title: "The post's author hid your reply", message: 'Others find "Speaking from day one." only on the post\'s hidden-replies page.' })
+        expect(theirs('hidden_by_author')).toEqual({ title: "The post's author hid a reply you watch", message: 'Others find the reply "Not mine." by @someone only on the post\'s hidden-replies page.' })
+        // several, hidden by either: the title names neither
         const many = notification(
             [
                 { text: 'a', authorId: ME, last: { state: 'probable_spam' } },
@@ -186,7 +196,7 @@ describe('the notification', () => {
             ],
             ME,
         )
-        expect(many).toEqual({ title: 'X is hiding 2 of your replies', message: 'X hides them from others without telling you. Open Twisitter to see them.' })
+        expect(many).toEqual({ title: '2 of your replies are hidden from others', message: 'Open Twisitter to see who hid each one.' })
     })
 
     it('words a reply someone else wrote as one the user watches, and says nothing about what its writer sees', () => {
@@ -194,13 +204,13 @@ describe('the notification', () => {
         expect(theirs('probable_spam')!.message).toBe('X puts the reply "Not mine." by @someone under "Probable spam".')
         for (const state of HIDDEN_STATES) {
             const words = theirs(state)!
-            expect(words.title).toBe('X is hiding a reply you watch')
+            expect(words.title).toBe(state === 'hidden_by_author' ? "The post's author hid a reply you watch" : 'X is hiding a reply you watch')
             expect(words.message).not.toMatch(/your reply|shows for you|without telling you/i)
             expect(words.message).toMatch(/\.$/)
         }
         // with the user's account unknown, no reply is called theirs
         expect(notification([{ text: 'x', authorId: ME, last: { state: 'missing' } }])!.title).toBe('X is hiding a reply you watch')
-        // a mix: neither "your replies" nor "without telling you"
+        // a mix: not "your replies"
         const mixed = notification(
             [
                 { text: 'a', authorId: ME, last: { state: 'missing' } },
@@ -208,11 +218,11 @@ describe('the notification', () => {
             ],
             ME,
         )
-        expect(mixed).toEqual({ title: 'X is hiding 2 replies you watch', message: 'X hides them from others. Open Twisitter to see them.' })
+        expect(mixed).toEqual({ title: '2 replies you watch are hidden from others', message: 'Open Twisitter to see who hid each one.' })
     })
 
     it('quotes up to 80 characters of the reply, and sends nothing for no replies', () => {
-        expect(notification([{ text: 'x'.repeat(100), authorId: ME, last: { state: 'missing' } }], ME)!.message).toContain(`"${'x'.repeat(80)}" shows`)
+        expect(notification([{ text: 'x'.repeat(100), authorId: ME, last: { state: 'missing' } }], ME)!.message).toContain(`"${'x'.repeat(80)}"`)
         expect(notification([], ME)).toBeNull()
     })
 })

@@ -22,6 +22,8 @@ export const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, '
 export const IDS = {
     missingParent: '1000000000000000001',
     missingReply: '1000000000000000002',
+    // a post with replies everyone sees
+    listedParent: '1000000000000000011',
     viewerUser: '200000001',
     authorUser: '200000002',
 }
