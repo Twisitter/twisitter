@@ -217,14 +217,15 @@ checkout of the commit `source.zip` comes from, so the two match.
 A store's first version goes in by hand, in its dashboard, because that's where
 the listing is made: the description, screenshots (`graphics/`), privacy
 answers (`STORE_PRIVACY.txt`), the privacy policy URL, and for Firefox the
-source. After that, these upload new versions:
+source. After that, these upload new versions, and keep the description, the
+pictures and the privacy answers there as in the files:
 
 ```bash
-yarn publish:all        # Chrome, then Firefox
+yarn publish:all        # Chrome, then Firefox (--cancel-review: see below)
 yarn publish:dry        # rehearse that: all of it but the uploads
 yarn publish:chrome     # one store
 yarn publish:firefox
-yarn publish:firefox:text   # Firefox's description only, no new version
+yarn publish:firefox:text   # Firefox's description and pictures only, no new version
 yarn publish:login      # sign in, once, to the Chrome that fills in the dashboard
 yarn publish:forms      # compare the dashboard with the files (--save fills it in)
 yarn publish:release    # the version's GitHub release (publish:all runs it last)
@@ -246,13 +247,17 @@ Each publish:
 - runs `yarn preflight` (a rerun skips it once it has passed for this code),
   then `yarn install --immutable` and a fresh production build for each store,
   without `DIST_DIR`, and stops if a file changes while it builds;
-- for Chrome, uploads `chrome.zip`, puts the description and the privacy answers
-  in the dashboard (the API can set neither), checks that Google kept them, then
-  submits. It fills them in with the Chrome you signed in to with
-  `yarn publish:login`. Without that, it waits while you paste them, or stops
-  before submitting when it isn't run in a terminal;
+- for Chrome, uploads `chrome.zip`, puts the description, the pictures and the
+  privacy answers in the dashboard (the API can set none of them), checks that
+  Google kept them, then submits. It puts them in with the Chrome you signed in to
+  with `yarn publish:login`. Without that, it waits while you do, or stops before
+  submitting when it isn't run in a terminal;
 - for Firefox, submits `dist-firefox` with `source.zip` (a `git archive` of
-  the commit built) through `web-ext`, then sets the description;
+  the commit built) through `web-ext`, then sets the description and the pictures;
+- takes the pictures `shared.json` names (`listingPictures`: the icon, the promo
+  tiles and the screenshots), and changes only those a store doesn't show yet;
+- when Chrome is still reviewing an older version, asks whether to cancel that
+  review, or leaves Chrome out. `--cancel-review` cancels it without asking;
 - records each store that took the version in `.publish-status.json`
   (gitignored), so a rerun after a failure publishes only to the stores still
   missing it, and refuses other code under a version a store already has;
