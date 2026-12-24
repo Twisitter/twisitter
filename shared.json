@@ -7,6 +7,15 @@
       "versionLine": "either",
       "githubRelease": "Twisitter/twisitter",
       "privacyFile": "STORE_PRIVACY.txt",
+      "listingPictures": {
+        "icon": "src/icons/128.png",
+        "smallTile": "graphics/promo-440x280.png",
+        "largeTile": "graphics/promo-1400x560.png",
+        "screenshots": [
+          "graphics/screenshot-1-two-views.png", "graphics/screenshot-2-popup.png",
+          "graphics/screenshot-3-second-account.png", "graphics/screenshot-4-privacy.png"
+        ]
+      },
       "clearEnv": ["DIST_DIR"],
       "notBuildInputs": [
         "tests", "scripts", "*.md", ".github", ".gitignore", ".env.example", "graphics", "STORE_PRIVACY.txt",

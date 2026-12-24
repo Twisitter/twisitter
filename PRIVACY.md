@@ -1,6 +1,6 @@
 # Twisitter privacy policy
 
-Last updated 2026-12-04. Twisitter is a browser extension that tells you when X
+Last updated 2026-12-24. Twisitter is a browser extension that tells you when X
 hides your replies from other people, and, when you ask, whether it hides
 another account's. If you turn on "Posts you read", it also keeps a private
 copy of the posts you read on X, so it can tell you later which of them a
@@ -136,14 +136,13 @@ requests.
 
 "Report a problem" in the popup opens a form on twisitter.com with the version,
 your browser, a summary of how things stand and the diagnostic log filled in.
-They travel in the page's address after the #, which browsers never send to a
-server, and nothing leaves your browser until you send the form. You can leave
-them out, and see everything they hold first. On Firefox 140 and later they
-come along only if you allow Twisitter's "technical and interaction data",
-which Firefox asks you about. They never include your X username, either
-account's id, your sessions, or what your posts say. They do include post ids,
-which lead to whoever wrote each post, and for your own replies that's you,
-unless you tick "Hide post ids".
+Twisitter hands them to the form inside your browser, and nothing leaves it
+until you send the form. You can leave them out, and see everything they hold
+first. On Firefox 140 and later they come along only if you allow Twisitter's
+"technical and interaction data", which Firefox asks you about. They never
+include your X username, either account's id, your sessions, or what your posts
+say. They do include post ids, which lead to whoever wrote each post, and for
+your own replies that's you, unless you tick "Hide post ids".
 
 - **Sent privately**, a report goes to twisitter.com, which runs on
   Cloudflare. It's kept there, and filed as an issue in a private GitHub

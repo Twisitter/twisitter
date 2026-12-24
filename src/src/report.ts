@@ -1,9 +1,17 @@
 // "Report a problem": the report form on twisitter.com, opened with the
 // version, a status summary and the diagnostic log (diaglog.ts) filled in.
-// They travel in the link's #fragment, which the browser never sends to a
-// server, so nothing leaves the machine until the person presses Send there.
-// The form can also post the report as a public GitHub issue. It can hide the
-// post ids, and always does in a public one.
+// Nothing leaves the machine until the person presses Send there. The form can
+// also post the report as a public GitHub issue. It can hide the post ids, and
+// always does in a public one.
+//
+// The browser's history keeps the form's address, and Chrome uploads a synced
+// history, so the details stay out of it:
+// - On Chrome and Edge they wait here until the form's page asks for them
+//   (takeReport). The manifest's externally_connectable lets that page ask,
+//   and nothing else.
+// - Firefox lets no page ask, so there they're in the link's #fragment, which
+//   the browser never sends to a server. Its history keeps no address over
+//   2,000 characters, and reportUrl makes every link longer than that.
 //
 // What goes in never names an account: no names or ids (the user's, the
 // second account's, or one an account check looked at), no cookies or tokens,
@@ -15,11 +23,19 @@ import { ago } from './describe'
 import { getLogLines } from './diaglog'
 import { accountTrouble, TICK_ALARM, type AccountStatus } from './monitor'
 import { getSecondAccount, pendingSignIn, readsInWindow } from './requests'
-import { getLocal, getTracked, KEYS, type Me } from './store'
+import { getLocal, getTracked, KEYS, MINUTE, type Me } from './store'
 
 export const FEEDBACK_URL = 'https://twisitter.com/feedback'
-// The link carries the log, so it keeps the newest lines that fit: a link of a
-// few tens of KB opens fine in every browser Twisitter runs in.
+// The extension's id in the Chrome Web Store, which the form's page asks. Any
+// other copy, like one loaded from a folder, has an id of its own, and says
+// which in the form's address.
+export const STORE_ID = 'ppjakiaiidpddnadelgjdpmpjopggjbn'
+// Where the details wait for the form's page, in memory only, and for how
+// long. If it never opens, they shouldn't fill in some later visit.
+const WAITING = 'report_details'
+export const REPORT_WAIT_MS = 5 * MINUTE
+// Firefox's link carries the log, so it keeps the newest lines that fit: a link
+// of a few tens of KB opens fine in every version Twisitter runs in.
 export const REPORT_LOG_MAX_CHARS = 16000
 
 export interface ReportDetails {
@@ -146,16 +162,43 @@ export async function buildReportDetails(now = Date.now()): Promise<ReportDetail
     }
 }
 
-// base64url of the details' JSON, as the form's `#r=` reads it
+// Firefox's link: base64url of the details' JSON, as the form's `#r=` reads it.
+// Spaces after the JSON make a short one too long for its history
+// (browser.history.maxUrlLength).
 export function reportUrl(d: ReportDetails): string {
-    const bytes = new TextEncoder().encode(JSON.stringify(d))
+    const bytes = new TextEncoder().encode(JSON.stringify(d).padEnd(2000))
     let bin = ''
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     return `${FEEDBACK_URL}#r=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 }
 
-// The form, with the details, or bare when the browser's setting keeps them
-export async function openReport(withDetails = true): Promise<{ ok: boolean }> {
-    await api.tabs.create({ url: withDetails ? reportUrl(await buildReportDetails()) : FEEDBACK_URL })
+// The form's address for these details, which on Chrome and Edge wait here for
+// its page
+async function formUrl(d: ReportDetails): Promise<string> {
+    if (__BUILT_FOR__ === 'firefox') return reportUrl(d)
+    await api.storage.session.set({ [WAITING]: d })
+    return api.runtime.id === STORE_ID ? FEEDBACK_URL : `${FEEDBACK_URL}#from=${api.runtime.id}`
+}
+
+async function openForm(withDetails: boolean): Promise<{ ok: boolean }> {
+    const url = withDetails ? await buildReportDetails().then(formUrl).catch(() => FEEDBACK_URL) : FEEDBACK_URL
+    await api.tabs.create({ url })
     return { ok: true }
+}
+
+// The form, with the details, or bare when the browser's setting keeps them or
+// they can't be read or left. A click while it opens (a double click) joins the
+// one before: the details are given once, so a second form would come up
+// without them.
+let opening: Promise<{ ok: boolean }> | undefined
+export function openReport(withDetails = true): Promise<{ ok: boolean }> {
+    return (opening ??= openForm(withDetails).finally(() => (opening = undefined)))
+}
+
+// The details waiting for the form's page, given once: null when there are
+// none, or only some from too long ago
+export async function takeReport(): Promise<ReportDetails | null> {
+    const d = (await api.storage.session.get([WAITING]))[WAITING] as ReportDetails | undefined
+    await api.storage.session.remove(WAITING)
+    return d && Date.now() - d.t < REPORT_WAIT_MS ? d : null
 }

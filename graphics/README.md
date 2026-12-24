@@ -17,7 +17,9 @@ data is at the top of the script.
 | `logo-300.png` | 300x300 | Edge Add-ons logo |
 
 The screenshots and tiles are PNGs with no alpha channel, as the Chrome Web
-Store asks.
+Store asks. `shared.json` names them (`listingPictures`), so the next publish puts
+in the ones a store doesn't show yet. Without a new version, `yarn publish:forms
+--save` does that at Chrome, as a draft, and `yarn publish:firefox:text` at Firefox.
 
 Render them again after a change to the popup, the note, the icon or a layout:
 

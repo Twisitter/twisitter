@@ -18,7 +18,7 @@ const DEFAULT_BUILD = { chrome: 'build-chrome', edge: 'build-edge', firefox: 'bu
 // manifest's. The note is the line after it.
 export const VERSION_LINES = {
     version: line => line,
-    'date - version': line => line.match(/^[\d/]+\s*-\s*(.+)$/)?.[1],
+    'date - version': line => line.match(/^[\d/-]+\s*-\s*(.+)$/)?.[1],
     either: line => line.match(/^(?:\d{4}\/\d{2}\/\d{2} - )?(\d+(?:\.\d+)+)$/)?.[1],
 }
 
@@ -58,6 +58,22 @@ export function versionLineExample(versionLine, version, now = new Date()) {
     return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} - ${version}`
 }
 
+// The pictures a store's listing shows, which the stores keep apart from the packages:
+// what each is called, the stores that show it, and the size they take. All are PNG.
+export const PICTURES = {
+    icon: { name: 'icon', stores: ['chrome', 'firefox'], takes: '128×128', fits: (w, h) => w === 128 && h === 128 },
+    logo: { name: 'logo', stores: ['edge'], takes: 'square, 300×300 or at least 128×128', fits: (w, h) => w === h && w >= 128 },
+    smallTile: { name: 'small promo tile', stores: ['chrome', 'edge'], takes: '440×280', fits: (w, h) => w === 440 && h === 280 },
+    largeTile: { name: 'large promo tile', stores: ['chrome', 'edge'], takes: '1400×560', fits: (w, h) => w === 1400 && h === 560 },
+    screenshots: {
+        name: 'screenshots',
+        stores: ['chrome', 'edge', 'firefox'],
+        takes: '1280×800 or 640×400',
+        fits: (w, h) => (w === 1280 && h === 800) || (w === 640 && h === 400),
+    },
+}
+const MOST_SCREENSHOTS = 5 // Chrome's limit, the lowest
+
 const isText = v => typeof v === 'string' && v.length > 0
 const isTextList = v => Array.isArray(v) && v.every(isText)
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -76,8 +92,19 @@ const RULES = {
     // test checks nothing reads when showsReleaseNotes is false
     notesGlobal: v => (isText(v) ? '' : 'notesGlobal must name the build-time global that holds the notes'),
     versionLine: v => (v in VERSION_LINES ? '' : `versionLine must be one of: ${Object.keys(VERSION_LINES).join(', ')}`),
-    // The store privacy answers, which Chrome's step points to for the Privacy tab
+    // The store privacy answers, which go in Chrome's and Edge's privacy forms
     privacyFile: v => (isText(v) ? '' : 'privacyFile must be a file name'),
+    // The PNG files that go in the stores' listings (PICTURES). What isn't named is left
+    // as the stores have it.
+    listingPictures: v =>
+        v &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        Object.entries(v).every(([kind, files]) =>
+            kind === 'screenshots' ? isTextList(files) && files.length > 0 && files.length <= MOST_SCREENSHOTS : kind in PICTURES && isText(files),
+        )
+            ? ''
+            : `listingPictures must map some of icon, logo, smallTile and largeTile to a file, and screenshots to a list of 1 to ${MOST_SCREENSHOTS}`,
     // The yarn script that makes each store's production build
     build: v =>
         v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([s, script]) => STORES.includes(s) && isText(script))
@@ -109,7 +136,8 @@ const RULES = {
     // The name of the source zip Firefox's reviewers get, and what it leaves out
     sourceZip: v => (isText(v) && /^[\w.-]+\.zip$/.test(v) ? '' : 'sourceZip must be a .zip file name'),
     sourceZipExcludes: v => (isTextList(v) ? '' : 'sourceZipExcludes must be a list of paths'),
-    // The /u/<n>/ of Chrome dashboard links, for a publisher account that isn't the browser's first
+    // The /u/<n>/ of the Chrome dashboard link opened in your own browser, for a
+    // publisher account that isn't its first
     chromeDashboardUser: v => (Number.isInteger(v) && v >= 0 ? '' : 'chromeDashboardUser must be a whole number'),
     // A command the publish log suggests for what each store serves now
     storeCheck: v => (isText(v) ? '' : 'storeCheck must be a command'),
@@ -137,6 +165,7 @@ export function withDefaults(s) {
     return {
         notesGlobal: '',
         privacyFile: '',
+        listingPictures: {},
         checks: [{ script: 'preflight' }],
         clearEnv: [],
         sourceZip: 'source.zip',

@@ -149,13 +149,30 @@ copies".
 
 "Report a problem", at the foot of the popup, opens the form at
 twisitter.com/feedback with the version, the browser, a status summary and the
-diagnostic log filled in (`src/src/report.ts`). They travel in the link's
-`#fragment`, which the browser never sends anywhere, so nothing leaves the
-machine until the person sends the form. The extension itself makes no request
-for it. On Firefox the details are Mozilla's "technical and interaction data",
+diagnostic log filled in (`src/src/report.ts`). Nothing leaves the machine
+until the person sends the form, and the extension itself makes no request for
+it. On Firefox the details are Mozilla's "technical and interaction data",
 declared optional in the manifest: on Firefox 140 and later the click asks
 Firefox for it first (`permissions.request`), and a no opens the form without
 them. Firefox 115 to 139 have no such setting, so the details go.
+
+Answering that question can close the popup before it opens the form, and on
+Windows the question comes up behind the popup
+([Mozilla's bug 1798454](https://bugzilla.mozilla.org/show_bug.cgi?id=1798454)).
+So the popup never asks (`src/src/report-button.ts`). It only looks for a yes
+(`permissions.contains`), and without one opens its page in a tab at `#report`,
+whose button asks.
+
+The details stay out of the form's address, which the browser's history keeps
+and Chrome uploads when the history is synced. On Chrome and Edge the form's
+page asks the extension for them, and gets them once, within five minutes of
+the click. `externally_connectable` in the manifest lets that page ask and no
+other, and it gets nothing else. A copy loaded from a folder has an id the page
+can't know, so its form opens at `/feedback#from=<that id>`. Firefox lets no
+page ask an extension, so there the details are in the link's `#fragment`,
+which never goes to the server. Firefox's history keeps no address over 2,000
+characters (`browser.history.maxUrlLength`), and `reportUrl` makes every link
+longer than that.
 
 - The log (`src/src/diaglog.ts`) is a line per round that found something,
   changed or stopped early, per sign-in, account check and change in an
@@ -255,7 +272,11 @@ Firefox runs no automated test here; try a build by hand: in Firefox, open
 `about:debugging`, then This Firefox, Load Temporary Add-on, and pick
 `dist-firefox-dev/manifest.json`. Check that a reply posted on x.com shows in the
 popup, that connecting a second account brings your own login back, and that
-Check now gives a result.
+Check now gives a result. Then check a report, on Windows if you can: in
+`about:addons`, turn off Twisitter's "technical and interaction data" and press
+Report a problem in the popup. A page opens whose button brings Firefox's
+question, and the form opens after Deny, without the log, and after Allow, with
+it. After that, the popup opens the form at once.
 
 `PRIVACY.md` is the privacy policy's text, and `STORE_PRIVACY.txt` holds the
 answers for the stores' privacy forms.
@@ -278,13 +299,17 @@ checkout of the commit `source.zip` comes from, so the two match.
 A store's first version goes in by hand, in its dashboard, because that's where
 the listing is made: the description, screenshots (`graphics/`), privacy
 answers (`STORE_PRIVACY.txt`), the privacy policy URL, and for Firefox the
-source. After that, these upload new versions:
+source. After that, these upload new versions, and keep the description, the
+pictures and the privacy answers there as in the files:
 
 ```bash
-yarn publish:all        # Chrome, then Firefox
+yarn publish:all        # Chrome, then Firefox (--cancel-review: see below)
+yarn publish:dry        # rehearse that: all of it but the uploads
 yarn publish:chrome     # one store
 yarn publish:firefox
-yarn publish:firefox:text   # Firefox's description only, no new version
+yarn publish:firefox:text   # Firefox's description and pictures only, no new version
+yarn publish:login      # sign in, once, to the Chrome that fills in the dashboard
+yarn publish:forms      # compare the dashboard with the files (--save fills it in)
 yarn publish:release    # the version's GitHub release (publish:all runs it last)
 yarn publish:log        # what went to which store, when, and what failed
 yarn refresh:chrome     # mint a new Chrome refresh token into .env
@@ -299,14 +324,22 @@ Each publish:
 - stops before anything runs when VERSION HISTORY has no entry for the
   manifest's version, the extension's files have uncommitted changes, or Node
   isn't the version `.nvmrc` names (Mozilla's reviewers rebuild with it);
+- makes sure the logins it needs still work, and in a terminal offers to renew
+  one that ran out;
 - runs `yarn preflight` (a rerun skips it once it has passed for this code),
   then `yarn install --immutable` and a fresh production build for each store,
   without `DIST_DIR`, and stops if a file changes while it builds;
-- for Chrome, uploads `chrome.zip`, then waits while you paste the description
-  into the dashboard and fill the Privacy tab for any new permission (the API
-  can set neither), then submits;
+- for Chrome, uploads `chrome.zip`, puts the description, the pictures and the
+  privacy answers in the dashboard (the API can set none of them), checks that
+  Google kept them, then submits. It puts them in with the Chrome you signed in to
+  with `yarn publish:login`. Without that, it waits while you do, or stops before
+  submitting when it isn't run in a terminal;
 - for Firefox, submits `dist-firefox` with `source.zip` (a `git archive` of
-  the commit built) through `web-ext`, then sets the description;
+  the commit built) through `web-ext`, then sets the description and the pictures;
+- takes the pictures `shared.json` names (`listingPictures`: the icon, the promo
+  tiles and the screenshots), and changes only those a store doesn't show yet;
+- when Chrome is still reviewing an older version, asks whether to cancel that
+  review, or leaves Chrome out. `--cancel-review` cancels it without asking;
 - records each store that took the version in `.publish-status.json`
   (gitignored), so a rerun after a failure publishes only to the stores still
   missing it, and refuses other code under a version a store already has;
@@ -315,10 +348,13 @@ Each publish:
 - once every store has the version, makes its GitHub release, which
   [INSTALL.md](INSTALL.md) points to: the `chrome.zip` Chrome took (kept in
   `release-files/`, gitignored) and `firefox.xpi`, the package Mozilla signed,
-  downloaded from AMO. It tags the commit the stores got, only once that commit
-  is on GitHub: it never pushes, so after a push, `yarn publish:release` makes
-  it (`--dry-run` shows it without making it). It runs `gh`, signed in to an
-  account that can write to the repo. The release is the latest at once, while
+  downloaded from AMO. It tags the commit the stores got on GitHub's main,
+  pushing it there first when it isn't there yet: that commit alone, never
+  forced, and only when your main has it and the push is a fast-forward of
+  GitHub's main. Otherwise it says why it didn't push, and after your push,
+  `yarn publish:release` makes the release (`--dry-run` shows it without
+  making it). It runs `gh`, signed in to an account that can write to the
+  repo, and `git push` to origin. The release is the latest at once, while
   Chrome may still be reviewing the version. If a store refuses it, pull it
   back: `gh release edit v<version> --prerelease` (GitHub never makes a
   pre-release the latest), or delete the release.

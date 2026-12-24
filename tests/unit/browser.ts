@@ -11,8 +11,20 @@ export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop'
 
 export type Route = XAnswer | ((key: string) => XAnswer | Promise<XAnswer>)
 
+// A storage area over `bag`, which hands out copies, as the real one does
+const area = (bag: Record<string, any>) => ({
+    get: async (k: string | string[]) => {
+        const keys = Array.isArray(k) ? k : [k]
+        return Object.fromEntries(keys.filter(x => x in bag).map(x => [x, structuredClone(bag[x])]))
+    },
+    set: async (o: Record<string, unknown>) => void Object.assign(bag, structuredClone(o)),
+    remove: async (k: string | string[]) => void (Array.isArray(k) ? k : [k]).forEach(x => delete bag[x]),
+})
+
 export function fakeBrowser() {
     const store: Record<string, any> = {}
+    // storage.session, which is in memory only
+    const session: Record<string, any> = {}
     const rules: any[] = []
     const fetched: string[] = []
     let routes: Record<string, Route> = {}
@@ -42,16 +54,14 @@ export function fakeBrowser() {
         tabCalls.push(call)
     }
     ;(globalThis as any).chrome = {
-        runtime: { id: EXTENSION_ID, getURL: (p: string) => `chrome-extension://${EXTENSION_ID}/${p}` },
+        runtime: {
+            id: EXTENSION_ID,
+            getURL: (p: string) => `chrome-extension://${EXTENSION_ID}/${p}`,
+            getManifest: () => ({ version: '0.0.1' }),
+        },
         storage: {
-            local: {
-                get: async (k: string | string[]) => {
-                    const keys = Array.isArray(k) ? k : [k]
-                    return Object.fromEntries(keys.filter(x => x in store).map(x => [x, structuredClone(store[x])]))
-                },
-                set: async (o: Record<string, unknown>) => void Object.assign(store, structuredClone(o)),
-                remove: async (k: string | string[]) => void (Array.isArray(k) ? k : [k]).forEach(x => delete store[x]),
-            },
+            local: area(store),
+            session: area(session),
         },
         action: { setBadgeText: async ({ text }: { text: string }) => void (badge.text = text), setBadgeBackgroundColor: async () => {} },
         notifications: { create: async (_id: string, o: { title: string; message: string }) => void notes.push({ title: o.title, message: o.message }) },
@@ -120,6 +130,7 @@ export function fakeBrowser() {
     }
     return {
         store,
+        session,
         rules,
         fetched,
         openTabs,
@@ -137,7 +148,7 @@ export function fakeBrowser() {
             routes = table
         },
         reset() {
-            for (const k of Object.keys(store)) delete store[k]
+            for (const bag of [store, session]) for (const k of Object.keys(bag)) delete bag[k]
             rules.length = 0
             fetched.length = 0
             routes = {}

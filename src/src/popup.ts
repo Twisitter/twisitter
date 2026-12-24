@@ -25,6 +25,7 @@ import {
     tallyOf,
     type Known,
 } from './popup-words'
+import { askThenReport, reportProblem } from './report-button'
 import { KEYS, type Tracked } from './store'
 import { profileFromUrl, tweetUrl } from './x-api'
 
@@ -739,25 +740,26 @@ function devSection() {
     )
 }
 
-// "Report a problem": twisitter.com's form, with the version, status and log
-// when the browser lets them go. Firefox asks people about "technical and
-// interaction data" (the manifest's optional data_collection), and a report's
-// details are that, so there they go only with a yes. The request comes first
-// in the click, while Firefox still counts it as the person's own action.
-async function reportProblem() {
-    let details = true
-    if (__BUILT_FOR__ === 'firefox') {
-        try {
-            details = await (api.permissions as any).request({ data_collection: ['technicalAndInteraction'] })
-        } catch (e) {
-            // a Firefox from before these settings (115 to 139) has nothing to ask
-            details = /data_collection/.test(String((e as Error)?.message || e))
-        }
-    }
-    await ask('open-report', { details })
+// #report, where the popup sends people for Firefox's question
+// (report-button.ts). Nothing on it changes, so it's drawn once.
+function drawReportPage() {
+    const root = document.getElementById('root')!
+    if (root.hasChildNodes()) return
+    root.append(
+        el('header', {}, el('h1', { text: 'Report a problem' })),
+        el(
+            'section',
+            { class: 'welcome' },
+            el('p', {
+                text: 'Firefox asks one question first: whether Twisitter may share "technical and interaction data". That’s its version, status and log, plus your browser and system, which help find the problem. Choose Allow to have them filled in on the form, or Deny to open the form without them. Nothing is sent until you press Send.',
+            }),
+            el('p', {}, el('button', { class: 'primary', text: 'Open the report form', onclick: () => void askThenReport() })),
+        ),
+    )
 }
 
 async function render() {
+    if (location.hash === '#report') return drawReportPage()
     await targetReady
     await windowReady
     const s = await getState()

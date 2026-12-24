@@ -34,7 +34,7 @@ import {
 } from './src/connect'
 import { errorText, logEvent } from './src/diaglog'
 import { accountTrouble, ensureAlarms, forget, markSeen, notePageUser, recentReplies, runTick, SOON_ALARM, TICK_ALARM, tickSoon, toNewReply, trackByLink, updateBadge } from './src/monitor'
-import { openReport } from './src/report'
+import { openReport, takeReport } from './src/report'
 import { BEARER_KEY, installFirefoxHeaderListener, OPS_KEY, readsInWindow } from './src/requests'
 import { addToOpenXTabs, onSetupTabUrl, openX, setupSessionSet, setupSignedIn, setupState, setupTabClosed, signInOnX, type Asker } from './src/setup'
 import { getLocal, getTracked, KEYS, setLocal, trackReplies, type Me } from './src/store'
@@ -251,8 +251,8 @@ api.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         case 'mark-seen':
             return reply(markSeen().then(() => ({ ok: true })))
         case 'open-report':
-            // twisitter.com's report form, with the details in the link's
-            // #fragment unless the popup says the browser's setting keeps them
+            // twisitter.com's report form, with the details unless the popup
+            // says the browser's setting keeps them
             return reply(openReport(msg.details !== false))
         case 'archive-set':
             return reply(setArchive({ on: msg.on, days: msg.days }))
@@ -263,6 +263,16 @@ api.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             return
     }
 })
+
+// The report form's page asks for the details that "Report a problem" left for
+// it. The manifest's externally_connectable lets no other page or extension
+// ask. Firefox has no such key, and its form has them in its link (report.ts).
+if (__BUILT_FOR__ === 'chrome')
+    api.runtime.onMessageExternal.addListener((msg, _sender, sendResponse) => {
+        if (msg?.action !== 'report-details') return
+        takeReport().then(sendResponse, () => sendResponse(null))
+        return true
+    })
 
 // Dev builds: actions a test (or a person) can run from an x.com tab or an
 // extension page. Production builds leave this out.

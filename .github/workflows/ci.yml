@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: '.nvmrc'
+
+      # Node 26 has no Corepack. The runner's own yarn hands each command to the
+      # Yarn this repo vendors (yarnPath in .yarnrc.yml).
+      - name: Install (respects the 7-day age gate)
+        run: yarn install --immutable
+
+      - name: Typecheck
+        run: yarn typecheck
+
+      - name: Unit tests
+        run: yarn test
+
+      - name: Build
+        run: |
+          yarn build-chrome
+          yarn build-firefox
+
+      # The dev build in Chromium's new headless mode, which loads extensions. X is
+      # never reached: every x.com request a test makes is answered by a route.
+      - name: E2E
+        run: |
+          yarn build-chrome-e2e
+          yarn playwright install --with-deps chromium
+          yarn test:e2e
