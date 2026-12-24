@@ -1,4 +1,4 @@
-// "Report a problem" from the popup: twisitter.com's form, which asks the
+// "Report a problem": twisitter.com's form, which asks the
 // extension for the version, the status and the diagnostic log. They name no
 // account, and never reach the form's address: the browser's history keeps
 // that, and Chrome uploads a synced history. The form here is a stub that asks
@@ -53,14 +53,20 @@ async function formPage(context, worker) {
     return find()
 }
 
-test('the popup’s Report a problem fills in the form, names no account, and leaves only the form’s address in the history', async ({ context, worker, extensionId, profile }) => {
+// Pressing `button` on the popup's page, at `hash`
+const fillsInTheForm = (hash, button) => async ({ context, worker, extensionId, profile }) => {
     await context.route(`${FORM}**`, route => route.fulfill({ status: 200, contentType: 'text/html', body: STUB }))
     const me = { userId: '200000009', screenName: 'zzmine', at: Date.now() }
     const second = { screenName: 'zzsecond', userId: '200000001', token: '0123456789abcdef0123456789abcdef', cookies: [], connectedAt: Date.now() }
     await dev(worker, 'set-local', { me, second_account: second, diag_log: ['11-16 20:00 installed 0.0.1'] })
     const [popup] = context.pages()
-    await popup.goto(popupUrl(extensionId))
-    await popup.getByRole('button', { name: 'Report a problem' }).dblclick() // one form, even so
+    await popup.goto(popupUrl(extensionId) + hash)
+    if (hash) {
+        // The page that asks has one button, and a redraw adds no second one
+        await popup.evaluate(m => new Promise(r => (chrome.storage.onChanged.addListener(() => setTimeout(r)), chrome.storage.local.set({ me: { ...m, at: m.at - 1 } }))), me)
+        await expect(popup.getByRole('button')).toHaveCount(1)
+    }
+    await popup.getByRole('button', { name: button }).dblclick() // one form, even so
 
     const form = await formPage(context, worker)
     const d = await form.evaluate(() => window.given)
@@ -85,4 +91,8 @@ test('the popup’s Report a problem fills in the form, names no account, and le
     const kept = history.prepare("select url from urls where url like '%twisitter.com%'").all()
     history.close()
     expect(kept.map(r => r.url)).toEqual([`${FORM}#from=${extensionId}`])
-})
+}
+
+test('the popup’s Report a problem fills in the form, names no account, and leaves only the form’s address in the history', fillsInTheForm('', 'Report a problem'))
+// where Firefox's popup goes when Firefox has a question first (report-button.ts)
+test('so does the page with Firefox’s question', fillsInTheForm('#report', 'Open the report form'))

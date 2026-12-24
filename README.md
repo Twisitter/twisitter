@@ -98,6 +98,13 @@ declared optional in the manifest: on Firefox 140 and later the click asks
 Firefox for it first (`permissions.request`), and a no opens the form without
 them. Firefox 115 to 139 have no such setting, so the details go.
 
+Answering that question can close the popup before it opens the form, and on
+Windows the question comes up behind the popup
+([Mozilla's bug 1798454](https://bugzilla.mozilla.org/show_bug.cgi?id=1798454)).
+So the popup never asks (`src/src/report-button.ts`). It only looks for a yes
+(`permissions.contains`), and without one opens its page in a tab at `#report`,
+whose button asks.
+
 The details stay out of the form's address, which the browser's history keeps
 and Chrome uploads when the history is synced. On Chrome and Edge the form's
 page asks the extension for them, and gets them once, within five minutes of
@@ -204,7 +211,11 @@ Firefox runs no automated test here; try a build by hand: in Firefox, open
 `about:debugging`, then This Firefox, Load Temporary Add-on, and pick
 `dist-firefox-dev/manifest.json`. Check that a reply posted on x.com shows in the
 popup, that connecting a second account brings your own login back, and that
-Check now gives a result.
+Check now gives a result. Then check a report, on Windows if you can: in
+`about:addons`, turn off Twisitter's "technical and interaction data" and press
+Report a problem in the popup. A page opens whose button brings Firefox's
+question, and the form opens after Deny, without the log, and after Allow, with
+it. After that, the popup opens the form at once.
 
 `PRIVACY.md` is the privacy policy's text, and `STORE_PRIVACY.txt` holds the
 answers for the stores' privacy forms.
