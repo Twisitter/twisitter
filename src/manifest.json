@@ -49,6 +49,9 @@
             "matches": ["https://x.com/*"]
         }
     ],
+    "externally_connectable": {
+        "matches": ["https://twisitter.com/feedback"]
+    },
     "background": {
         "service_worker": "background.js"
     },

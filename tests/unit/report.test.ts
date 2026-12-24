@@ -3,12 +3,14 @@
 // the hour's one line, and that neither the log nor the report's status
 // names an account.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { disconnectSecond } from '../../src/src/connect'
 import { getLogLines, HOUR_KEY, LOG_KEY, logEvent, MAX_LINES, noteRead, noteRound } from '../../src/src/diaglog'
 import { notePageUser, runTick } from '../../src/src/monitor'
-import { browserName, FEEDBACK_URL, newestLines, openReport, reportUrl, statusSummary } from '../../src/src/report'
+import { browserName, FEEDBACK_URL, newestLines, openReport, REPORT_WAIT_MS, reportUrl, statusSummary, STORE_ID, takeReport } from '../../src/src/report'
 import { HOUR, MINUTE } from '../../src/src/store'
-import { fakeBrowser, settle } from './browser'
+import { EXTENSION_ID, fakeBrowser, settle } from './browser'
 import { fixture, IDS, ok } from './helpers'
 
 const browser = fakeBrowser()
@@ -37,6 +39,10 @@ const tracked = (id: string, parentId: string, extra: object = {}) => ({
     source: 'posted',
     ...extra,
 })
+
+// what the form does with Firefox's link
+const decode = (url: string) =>
+    JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(url.split('#r=')[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))))
 
 // an hour's start, and a time inside it
 const H = Date.UTC(2026, 10, 16, 20)
@@ -141,16 +147,15 @@ describe('the problem report', () => {
         browser.store.diag_log = ['11-16 20:00 a line that must not leave']
         await openReport(false)
         expect(browser.tabCalls).toEqual([`create 100 ${FEEDBACK_URL}`])
+        expect(browser.session).toEqual({}) // nor waiting for the form to ask
     })
 
-    it('carries the details in the link’s #fragment, as base64url JSON', () => {
-        const d = { v: '0.0.1', b: 'Chrome 142, macOS', s: 'status ✓', l: 'a line\nanother', t: 1 }
+    it('carries the details in the #fragment of Firefox’s link, as base64url JSON', () => {
+        const d = { v: '0.0.1', b: 'Firefox 145, macOS', s: 'status ✓', l: 'a line\nanother', t: 1 }
         const url = reportUrl(d)
         expect(url.startsWith('https://twisitter.com/feedback#r=')).toBe(true)
-        const b64 = url.split('#r=')[1]
-        expect(b64).toMatch(/^[A-Za-z0-9_-]+$/)
-        const json = new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
-        expect(JSON.parse(json)).toEqual(d)
+        expect(url.split('#r=')[1]).toMatch(/^[A-Za-z0-9_-]+$/)
+        expect(decode(url)).toEqual(d)
     })
 
     it('its status says how things stand, without naming an account', async () => {
@@ -172,5 +177,88 @@ describe('the problem report', () => {
         expect(s).toContain('Account check: last 1 min ago as you, 2 of 3 checked, stopped: read_limit · 0 results kept')
         for (const secret of [...SECRETS, 'zzwriter', '200000077']) expect(s).not.toContain(secret)
         expect(s).not.toContain('@')
+    })
+})
+
+// The browser's history keeps the form's address, and Chrome uploads a synced
+// history before the person has pressed Send
+describe('the form’s address', () => {
+    const LINE = '11-16 20:00 a line of the log'
+    const g = globalThis as any
+    beforeEach(() => {
+        browser.store.diag_log = [LINE]
+    })
+    afterEach(() => {
+        g.chrome.runtime.id = EXTENSION_ID // a copy loaded from a folder
+        delete g.browser
+        vi.unstubAllGlobals()
+    })
+
+    it('is bare from the store’s copy, and the details wait for the form to ask', async () => {
+        g.chrome.runtime.id = STORE_ID
+        expect(await openReport()).toEqual({ ok: true })
+        expect(browser.tabCalls).toEqual([`create 100 ${FEEDBACK_URL}`])
+        expect(await takeReport()).toMatchObject({ v: '0.0.1', l: LINE })
+    })
+
+    it('has only the extension’s own id from a copy loaded from a folder', async () => {
+        await openReport()
+        expect(browser.tabCalls).toEqual([`create 100 ${FEEDBACK_URL}#from=${EXTENSION_ID}`])
+        expect(await takeReport()).toMatchObject({ v: '0.0.1', l: LINE })
+    })
+
+    it('is too long for Firefox’s history to keep, however little it carries', async () => {
+        const least = { v: '', b: '', s: '', l: '', t: 0 }
+        expect(reportUrl(least).length).toBeGreaterThan(2000) // browser.history.maxUrlLength
+        expect(decode(reportUrl(least))).toEqual(least)
+
+        vi.stubGlobal('__BUILT_FOR__', 'firefox')
+        g.browser = g.chrome
+        await openReport()
+        const [opened] = browser.tabCalls
+        expect(decode(opened)).toMatchObject({ v: '0.0.1', l: LINE })
+        expect(opened.replace('create 100 ', '').length).toBeGreaterThan(2000)
+        expect(browser.session).toEqual({}) // no page can ask for them there
+    })
+
+    it('is bare when the details can’t be read or left', async () => {
+        const failing = vi.spyOn(g.chrome.storage.session, 'set').mockRejectedValue(new Error('Session storage quota bytes exceeded.'))
+        expect(await openReport()).toEqual({ ok: true })
+        failing.mockRestore()
+        expect(browser.tabCalls).toEqual([`create 100 ${FEEDBACK_URL}`])
+    })
+})
+
+describe('the details waiting for the form', () => {
+    const LINE = '11-16 20:00 a line of the log'
+    beforeEach(() => {
+        browser.store.diag_log = [LINE]
+    })
+
+    it('are given once', async () => {
+        await openReport()
+        expect((await takeReport())?.l).toBe(LINE)
+        expect(await takeReport()).toBeNull()
+    })
+
+    it('are gone five minutes after the click', async () => {
+        await openReport()
+        browser.session.report_details.t -= REPORT_WAIT_MS
+        expect(await takeReport()).toBeNull()
+        expect(browser.session).toEqual({})
+    })
+
+    it('go to one form after a double click, and to another at a later click', async () => {
+        await Promise.all([openReport(), openReport()])
+        expect(browser.tabCalls).toHaveLength(1)
+        await openReport()
+        expect(browser.tabCalls).toHaveLength(2)
+    })
+
+    it('can be asked for by the form’s page alone, of the copy in the store', () => {
+        const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', file), 'utf8')
+        // with matches and no ids, no other extension can connect either
+        expect(JSON.parse(read('src/manifest.json')).externally_connectable).toEqual({ matches: [FEEDBACK_URL] })
+        expect(read('README.md')).toContain(`https://chromewebstore.google.com/detail/twisitter/${STORE_ID})`)
     })
 })

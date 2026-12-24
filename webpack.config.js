@@ -79,6 +79,8 @@ function transformManifest(buffer) {
         delete manifest.action
         manifest.content_scripts = manifest.content_scripts.filter(cs => cs.world !== 'MAIN')
         manifest.web_accessible_resources = manifest.web_accessible_resources.flatMap(w => w.resources)
+        // Firefox doesn't know it: a report's details go in the form's link there (report.ts)
+        delete manifest.externally_connectable
         manifest.content_security_policy = manifest.content_security_policy.extension_pages
     } else {
         // the hook is a MAIN-world content script on Chrome; nothing loads it by URL

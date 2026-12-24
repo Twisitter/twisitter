@@ -91,13 +91,23 @@ as the user's own.
 
 "Report a problem", at the foot of the popup, opens the form at
 twisitter.com/feedback with the version, the browser, a status summary and the
-diagnostic log filled in (`src/src/report.ts`). They travel in the link's
-`#fragment`, which the browser never sends anywhere, so nothing leaves the
-machine until the person sends the form. The extension itself makes no request
-for it. On Firefox the details are Mozilla's "technical and interaction data",
+diagnostic log filled in (`src/src/report.ts`). Nothing leaves the machine
+until the person sends the form, and the extension itself makes no request for
+it. On Firefox the details are Mozilla's "technical and interaction data",
 declared optional in the manifest: on Firefox 140 and later the click asks
 Firefox for it first (`permissions.request`), and a no opens the form without
 them. Firefox 115 to 139 have no such setting, so the details go.
+
+The details stay out of the form's address, which the browser's history keeps
+and Chrome uploads when the history is synced. On Chrome and Edge the form's
+page asks the extension for them, and gets them once, within five minutes of
+the click. `externally_connectable` in the manifest lets that page ask and no
+other, and it gets nothing else. A copy loaded from a folder has an id the page
+can't know, so its form opens at `/feedback#from=<that id>`. Firefox lets no
+page ask an extension, so there the details are in the link's `#fragment`,
+which never goes to the server. Firefox's history keeps no address over 2,000
+characters (`browser.history.maxUrlLength`), and `reportUrl` makes every link
+longer than that.
 
 - The log (`src/src/diaglog.ts`) is a line per round that found something,
   changed or stopped early, per sign-in, account check and change in an
