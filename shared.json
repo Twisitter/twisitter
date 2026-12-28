@@ -19,7 +19,7 @@
       "clearEnv": ["DIST_DIR"],
       "notBuildInputs": [
         "tests", "scripts", "*.md", ".github", ".gitignore", ".env.example", "graphics", "STORE_PRIVACY.txt",
-        "playwright.config.js", "vitest.config.ts", "shared.json", "shared.lock.json"
+        "renovate.json", "playwright.config.js", "vitest.config.ts", "shared.json", "shared.lock.json"
       ]
     }
   }
